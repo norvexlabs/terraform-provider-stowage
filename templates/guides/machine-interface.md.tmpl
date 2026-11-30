@@ -66,6 +66,12 @@ description: |-
   an index of one entry per platform, which `stowage_vm_seed` and the Kubernetes runs read for
   the machine's own. An installer before 0.40.0 tells none of them: the values are not read back,
   `size` and `firewall` are null, and its one linux/amd64 image is taken on linux/amd64 alone.
+- A decrypted `secrets_wo`'s `export: true` is read at plan, as Stowage's machine interface
+  defines it ("A secrets file's export mark"): with `restore` on a create, a file without it is
+  refused (a new install's secrets make a plain install, which awaits no restore); on a VM an
+  earlier apply installed and `status --json` says was not made again (no `made_again`, no
+  `restore_awaited`), a file without it is refused (the installer refuses `--secrets` on an
+  install that exists). Only that key is read: the rest of the file is the installer's to judge.
 - The verbs without `--json` the provider runs on a VM (`registry-login FILE`, `network attach`,
   `reboot`) are read by their exit alone: 0 done, 3 refused (the diagnostic's summary the last
   line of their standard error), any other failed.
