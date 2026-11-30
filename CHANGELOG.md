@@ -3,7 +3,7 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
-## [0.10.0]
+## [0.10.0] - 2026-11-30
 
 For Stowage 0.52.0 or later with `image_gib`.
 
