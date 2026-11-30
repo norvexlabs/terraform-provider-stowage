@@ -49,7 +49,9 @@ locals {
   cpus       = coalesce(var.cpus, try(local.seed.size.cpus.recommended, 2))
   memory_mib = coalesce(var.memory_mib, try(local.seed.size.memory_mib.recommended, 4096))
   app_gib    = coalesce(var.app_gib, try(local.seed.size.app_gib.recommended, local.seed.app_gib))
-  disk_gib   = local.seed.disk["vmware"].os_gib + local.app_gib
+  # The disk: Kairos's share and the app's, never under the OVA's own capacity (image_gib), which
+  # vSphere does not shrink (null from an installer made before Stowage 0.52.0: no floor).
+  disk_gib = max(local.seed.disk["vmware"].os_gib + local.app_gib, coalesce(local.seed.disk["vmware"].image_gib, 0))
 
   # The NICs, by nic_roles (known at plan: the seed is made in the same apply), the primary first:
   # each by role, the MAC the seed names it by and the network it attaches to ("": the root's own).

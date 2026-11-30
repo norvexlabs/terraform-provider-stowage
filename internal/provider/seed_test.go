@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"math/big"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +14,7 @@ import (
 
 const seedJSON = `{"format":1,"platform":"truenas","user_data":"#cloud-config\nssh_keys: …\n","known_hosts_line":"vm-seed-host-key ssh-ed25519 ` + edKey + `",
 "fingerprint":"SHA256:abc","host_key_private":"-----BEGIN OPENSSH PRIVATE KEY-----\nx\n","disk":{"truenas":{"format":"qcow2","image":"registry.example.com/notes/notes-disk@` + digest + `","os_gib":23,"disk_gib":43},
-"aws":{"format":"raw","image":"registry.example.com/notes/notes-disk@` + digest + `","os_gib":23,"disk_gib":43,"cloud_image":"notes-0123456789ab"}},"waiting":["API_KEY"],
+"aws":{"format":"raw","image":"registry.example.com/notes/notes-disk@` + digest + `","os_gib":23,"image_gib":23,"disk_gib":43,"cloud_image":"notes-0123456789ab"}},"waiting":["API_KEY"],
 "meta_data":"instance-id: app\nlocal-hostname: app\n","app_gib":20,"disk_file":{"path":"/disks/notes.qcow2","format":"qcow2","sha256":"ab12","disk_gib":43},"await_secrets":true}`
 
 // seedHarness drives stowage_vm_seed through the protocol; the fake's "install" op is the
@@ -140,6 +141,17 @@ func TestSeedCreate(t *testing.T) {
 	_ = disk["truenas"].As(&tr)
 	if !tr["cloud_image"].IsNull() {
 		t.Errorf("a disk with no cloud image: %v", tr["cloud_image"])
+	}
+	// image_gib as the seed gives it; null from a seed that gives none (an older installer).
+	gib := func(v tftypes.Value) string {
+		var f *big.Float
+		if err := v.As(&f); err != nil || f == nil {
+			return "null"
+		}
+		return f.String()
+	}
+	if gib(aws["image_gib"]) != "23" || !file["image_gib"].IsNull() || !tr["image_gib"].IsNull() {
+		t.Errorf("image_gib: aws %v, disk_file %v, truenas %v", aws["image_gib"], file["image_gib"], tr["image_gib"])
 	}
 	// Every argument replaces the seed: its key is generated once.
 	p := s.plan(a.NewState, s.config(map[string]tftypes.Value{"hostname": str("app2"), "ssh_public_key": str("ssh-ed25519 AAAA me"), "inputs": strMap(map[string]string{"ADMIN_EMAIL": "a@b"})}))

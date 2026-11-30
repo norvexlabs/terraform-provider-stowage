@@ -90,23 +90,27 @@ type SeedInterface struct {
 }
 
 // SeedDisk is a disk image: its format, its reference by digest, what Kairos takes of a VM's
-// disk of it (OSGiB) and the VM's disk size to create (DiskGiB), and on a cloud the release
+// disk of it (OSGiB), the image's own size, the least disk a VM of it is made with (ImageGiB; 0
+// from an installer that does not give it) and the VM's disk size to create (DiskGiB), and on a
+// cloud the release
 // publishes to, the name its image is registered under there.
 type SeedDisk struct {
 	Format     string `json:"format"`
 	Image      string `json:"image"`
 	OSGiB      int64  `json:"os_gib"`
+	ImageGiB   int64  `json:"image_gib"`
 	DiskGiB    int64  `json:"disk_gib"`
 	CloudImage string `json:"cloud_image"`
 }
 
 // SeedDiskFile is a disk written as a file: its absolute path, format, the SHA-256 of its bytes
-// and the VM's disk size to create.
+// the image's own size (0 from an installer that does not give it) and the VM's disk size to create.
 type SeedDiskFile struct {
-	Path    string `json:"path"`
-	Format  string `json:"format"`
-	SHA256  string `json:"sha256"`
-	DiskGiB int64  `json:"disk_gib"`
+	Path     string `json:"path"`
+	Format   string `json:"format"`
+	SHA256   string `json:"sha256"`
+	ImageGiB int64  `json:"image_gib"`
+	DiskGiB  int64  `json:"disk_gib"`
 }
 
 // ParseSeed reads `vm seed --json`.

@@ -86,8 +86,8 @@ variable "installer" {
 - `await_given` (List of String) The secret inputs the release's answers would hold, sorted (never a value), which the first install waits for too: `stowage_vm_install`'s `given_wo` gives them over SSH. Empty when none.
 - `await_tls` (Boolean) The VM's first install waits for a `byo` certificate given over SSH (`tls = "byo"`).
 - `ctl_path` (String) The installer for the machine running OpenTofu, `<short_name>-stow` with the release's payload, kept in the provider's cache (the user's cache directory's `terraform-provider-stowage/installers/<index digest>/<os>-<arch>/`): the program a root's steps run (`vm truenas import-image|seed|stop`, `vm host-key`, `vm kit …`). A refresh fetches it again when it is gone (a cache cleared, another machine), at the same path when this machine's cache is the one it names.
-- `disk` (Map of Object) Per platform the registry holds a disk for, the disk it boots: `format`, `image` (by digest), `os_gib` (what Kairos takes of the VM's disk), `disk_gib` (the VM's disk size to create: `os_gib` plus `app_gib`) and, on a cloud the release publishes to, `cloud_image`, the name `ship --disks` registered its image under there (null otherwise; the ship registered it only when it had that cloud's settings: check it exists). (see [below for nested schema](#nestedatt--disk))
-- `disk_file` (Object) With `disk_dir`: the `platform`'s disk as a file — `path` (absolute), `format`, `sha256` of its bytes and `disk_gib`; null otherwise. (see [below for nested schema](#nestedatt--disk_file))
+- `disk` (Map of Object) Per platform the registry holds a disk for, the disk it boots: `format`, `image` (by digest), `os_gib` (what Kairos takes of the VM's disk), `image_gib` (the least disk a VM of it is made with: an OVA's declared capacity, which the platform refuses to go under; `os_gib` for a format the platform grows; null from an installer made before Stowage 0.52.0), `disk_gib` (the VM's disk size to create: `os_gib` plus `app_gib`, never under `image_gib`) and, on a cloud the release publishes to, `cloud_image`, the name `ship --disks` registered its image under there (null otherwise; the ship registered it only when it had that cloud's settings: check it exists). (see [below for nested schema](#nestedatt--disk))
+- `disk_file` (Object) With `disk_dir`: the `platform`'s disk as a file — `path` (absolute), `format`, `sha256` of its bytes, `image_gib` and `disk_gib`, as `disk`'s; null otherwise. (see [below for nested schema](#nestedatt--disk_file))
 - `fingerprint` (String) The one-time host key's SHA256 fingerprint, as ssh prints it.
 - `firewall` (Object) What a platform's firewall in front of the VM (a cloud's security group) lets through, as the VM's own firewall opens it: `ssh_sources` (CIDRs) and `open_ports`, each `{protocol, port, sources}` (the front's HTTP and HTTPS ports, each L4 route's port and its allowed sources). Null from an installer made before Stowage 0.40.0. (see [below for nested schema](#nestedatt--firewall))
 - `host_key_private` (String, Sensitive) The one-time host key's OpenSSH private key, which the VM serves until its install and the reboot after it.
@@ -120,6 +120,7 @@ Read-Only:
 - `disk_gib` (Number)
 - `format` (String)
 - `image` (String)
+- `image_gib` (Number)
 - `os_gib` (Number)
 
 
@@ -130,6 +131,7 @@ Read-Only:
 
 - `disk_gib` (Number)
 - `format` (String)
+- `image_gib` (Number)
 - `path` (String)
 - `sha256` (String)
 
@@ -268,10 +270,10 @@ registry cannot be read. Exit 3 without that object breaks the machine interface
 | `user_data` | **sensitive** — the cloud-config for `platform` (a NoCloud seed's `user-data`, or a cloud's user data): no secret input, but the one-time host key's private key. |
 | `known_hosts_line` | The one-time key as a `known_hosts` line under `vm-seed-host-key`, for `stowage_vm_install`'s `known_hosts_line`. |
 | `host_key_private` | **sensitive** — the one-time key's OpenSSH private key, which the VM serves until its install and the reboot after it. |
-| `disk` | Map, per platform the registry holds a disk for, of `{format, image, os_gib, disk_gib, cloud_image}`: the disk it boots, by digest; what Kairos takes of the VM's disk (`os_gib`) and the VM's disk size to create (`disk_gib`, `os_gib` plus `app_gib`); on a cloud the release publishes to, `cloud_image`, the name `ship --disks` registered its image under there (null otherwise, and for a release booting another release's disks; the ship registered it only when it had that cloud's settings: check it exists). |
+| `disk` | Map, per platform the registry holds a disk for, of `{format, image, os_gib, image_gib, disk_gib, cloud_image}`: the disk it boots, by digest; what Kairos takes of the VM's disk (`os_gib`), the least disk a VM of it is made with (`image_gib`: an OVA's declared capacity, which the platform refuses to go under; `os_gib` for a format the platform grows; null from an installer made before Stowage 0.52.0), and the VM's disk size to create (`disk_gib`, `os_gib` plus `app_gib`, never under `image_gib`); on a cloud the release publishes to, `cloud_image`, the name `ship --disks` registered its image under there (null otherwise, and for a release booting another release's disks; the ship registered it only when it had that cloud's settings: check it exists). |
 | `meta_data` | The NoCloud `meta-data` (`instance-id`, `local-hostname`) beside `user_data`, for a hypervisor that builds its own seed ISO. |
 | `app_gib` | The app's space the release recommends. |
-| `disk_file` | With `disk_dir`: `{path, format, sha256, disk_gib}`, the disk as a file (an absolute path; the SHA-256 of its decompressed bytes); null otherwise. |
+| `disk_file` | With `disk_dir`: `{path, format, sha256, image_gib, disk_gib}`, the disk as a file (an absolute path; the SHA-256 of its decompressed bytes); null otherwise. |
 | `await_tls` | The VM's first install waits for a `byo` certificate over SSH (`tls = "byo"`). |
 | `waiting` | The required secret inputs nothing gives, sorted: the VM's first install waits for them (`secret_inputs_wo`). |
 | `await_given` | The secret inputs the release's answers would hold, sorted (never a value): the first install waits for them too, given by `stowage_vm_install`'s `given_wo` (its `inputs`). |

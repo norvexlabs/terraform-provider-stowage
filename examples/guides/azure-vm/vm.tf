@@ -20,7 +20,7 @@ data "azurerm_public_ip" "given" {
 }
 
 locals {
-  public_ip_id = var.public_ip_name == "" ? azurerm_public_ip.vm[0].id : data.azurerm_public_ip.given[0].id
+  public_ip_id   = var.public_ip_name == "" ? azurerm_public_ip.vm[0].id : data.azurerm_public_ip.given[0].id
   public_address = var.public_ip_name == "" ? azurerm_public_ip.vm[0].ip_address : data.azurerm_public_ip.given[0].ip_address
 }
 

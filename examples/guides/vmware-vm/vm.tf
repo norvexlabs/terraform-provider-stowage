@@ -41,6 +41,31 @@ resource "vsphere_file" "seed" {
   source_file        = local.seed_iso
   destination_file   = "stowage/${var.name}-seed-${substr(local.seed_sha256, 0, 12)}.iso"
   create_directories = true
+
+  lifecycle {
+    # The ISO's path on the machine applying is ignored (another machine's, or cache directory's,
+    # differs for the same ISO); its digest replaces the file instead, the new one uploaded before
+    # the old one, which the VM's CD-ROM holds until it is moved to the new, is deleted (a change
+    # of destination_file alone would rename the old ISO on the datastore, not upload the new).
+    ignore_changes        = [source_file]
+    replace_triggered_by  = [terraform_data.seed_iso]
+    create_before_destroy = true
+  }
+}
+
+# The seed ISO's digest: a new one replaces vsphere_file.seed.
+resource "terraform_data" "seed_iso" {
+  input = local.seed_sha256
+}
+
+locals {
+  # What the release's OVA declares (Stowage's OVF descriptor): its guest type and the SATA
+  # controller its disk is on, which the VM keeps (the provider's defaults, otherGuest64 and a SCSI
+  # disk, would change the one and leave the OVA's disk unmanaged beside a blank one). Written here,
+  # not read off the OVA (vsphere_ovf_vm_template), which would need the OVA on the machine running
+  # every later plan.
+  ova_guest_id         = "other4xLinux64Guest"
+  ova_sata_controllers = 1
 }
 
 resource "vsphere_virtual_machine" "vm" {
@@ -54,8 +79,12 @@ resource "vsphere_virtual_machine" "vm" {
   num_cpus         = local.cpus
   memory           = local.memory_mib
   firmware         = "efi"
+  guest_id         = local.ova_guest_id
 
-  # No VMware tools to report an address: the VM is not waited for here.
+  sata_controller_count = local.ova_sata_controllers
+
+  # The VM runs VMware tools (open-vm-tools), but its address is not waited for here:
+  # stowage_vm_install waits for its first boot over SSH.
   wait_for_guest_net_timeout = 0
   wait_for_guest_ip_timeout  = 0
 
@@ -78,9 +107,12 @@ resource "vsphere_virtual_machine" "vm" {
     }
   }
 
+  # The OVA's disk, on its SATA controller, grown to disk_gib.
   disk {
-    label = "disk0"
-    size  = local.disk_gib
+    label           = "disk0"
+    size            = local.disk_gib
+    controller_type = "sata"
+    unit_number     = 0
   }
 
   cdrom {
@@ -90,11 +122,13 @@ resource "vsphere_virtual_machine" "vm" {
 
   lifecycle {
     # The OVA is read once, at deployment: a later release's image is an upgrade, not a new VM.
-    ignore_changes = [ovf_deploy]
+    # The host and the datastore are where it is deployed: DRS and Storage DRS move it after.
+    ignore_changes = [ovf_deploy, host_system_id, datastore_id]
   }
 }
 
 locals {
-  # No VMware tools report the address: vm_address gives it, else the static one.
+  # The address SSH reaches: vm_address, else the static one (the VM is not waited for here, so
+  # the address its VMware tools report comes too late for this plan).
   address = coalesce(var.vm_address, try(split("/", var.address)[0], null))
 }

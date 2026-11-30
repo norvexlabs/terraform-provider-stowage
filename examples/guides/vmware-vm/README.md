@@ -1,15 +1,26 @@
 # VMware vSphere: a Kairos VM of a Stowage release
 
-A complete OpenTofu root: `stowage_vm_seed` makes the VM's first-boot material once, vmware/vsphere 2.17.1 makes
-the VM from it, and `stowage_vm_install` waits for its first boot, gives it what goes over SSH
+A complete OpenTofu root: `stowage_vm_seed` makes the VM's first-boot material once, vmware/vsphere 2.18.0 makes
+the VM from it, as its OVA declares it (guest type, SATA disk), and `stowage_vm_install` waits for its first boot, gives it what goes over SSH
 (secret inputs, a registry login, a kit), retires the one-time host key and keeps the install
 (upgrades, rollbacks, re-runs). Copy it into a root of your own.
 
 **Preview**: not applied on VMware vSphere yet (`tofu validate` and `tofu test` at `command = plan` pass under mocked providers). An example stays a preview until it has been applied on its platform.
 
 Needs: `VSPHERE_SERVER`, `VSPHERE_USER` and `VSPHERE_PASSWORD` (and `VSPHERE_ALLOW_UNVERIFIED_SSL`) in the
-environment; `xorriso` and `jq` on this machine. No VMware tools report the VM's address:
-`vm_address` gives it.
+environment; `xorriso` and `jq` on this machine. The VM runs VMware tools (open-vm-tools): vSphere
+shuts it down cleanly and shows its address, but this root does not wait for it: `vm_address`
+gives the address SSH reaches (a DHCP server's name for it), else the static one.
+
+The disk is `os_gib` plus `app_gib`, never under the OVA's own capacity (`image_gib`, 64 GiB or
+more), which vSphere does not shrink. The VM's host and datastore are ignored after its
+deployment (DRS and Storage DRS move it), and so is the seed ISO's local path (the file on the
+datastore is named by its digest; a new seed uploads a new ISO before the old one goes).
+
+A VM made with this example before provider 0.10.0 has its disk on a SCSI controller and the
+`otherGuest64` guest type: this one plans to change both, which vSphere does not do to a running
+VM's disk in place. Make such a VM again (`tofu apply -replace=vsphere_virtual_machine.vm`, after
+a backup), or keep its earlier `disk` block and `guest_id`.
 
 ```bash
 tofu init

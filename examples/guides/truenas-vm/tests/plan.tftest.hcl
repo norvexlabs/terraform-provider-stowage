@@ -38,8 +38,8 @@ override_resource {
     version          = "1.0.0"
     ctl_path         = "/cache/notes-stow"
     known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
-    disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = null } }
-    disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+    disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
+    disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
     app_gib          = 20
     nics             = {}
     size = {
@@ -78,8 +78,8 @@ run "macs_by_role" {
       short_name       = "notes"
       version          = "1.0.0"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
-      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = null } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
+      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
       nics = {
         uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }
@@ -102,8 +102,8 @@ run "roles_missing" {
       short_name       = "notes"
       version          = "1.0.0"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
-      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = null } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
+      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
       nics = {
         uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }
@@ -152,8 +152,8 @@ run "the_seeds_mac" {
       version          = "1.0.0"
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
-      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = null } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
+      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
       nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true } }
       size = {
@@ -181,8 +181,8 @@ run "a_primary_without_a_mac" {
       version          = "1.0.0"
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
-      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = null } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
+      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
       nics             = { uplink = { mac = null, attach = null, primary = true } }
       size = {
@@ -212,8 +212,8 @@ run "a_secondary_without_a_mac" {
       version          = "1.0.0"
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
-      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = null } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
+      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
       nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }, edge = { mac = null, attach = null, primary = false } }
       size = {
@@ -241,8 +241,8 @@ run "a_role_the_seed_does_not_name" {
       version          = "1.0.0"
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
-      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = null } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
+      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
       nics             = { uplink = { mac = null, attach = null, primary = true } }
       size = {
@@ -271,8 +271,8 @@ run "two_nics_share_a_mac" {
       version          = "1.0.0"
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
-      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = null } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
+      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
       nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }, edge = { mac = "02:00:00:00:00:0b", attach = null, primary = false } }
       size = {
@@ -300,8 +300,8 @@ run "each_nic_its_own_mac" {
       version          = "1.0.0"
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
-      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = null } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
+      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
       nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }, edge = { mac = "02:00:00:00:00:0b", attach = null, primary = false } }
       size = {
@@ -329,8 +329,8 @@ run "nic_macs" {
       version          = "1.0.0"
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
-      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = null } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
+      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
       nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }, edge = { mac = "02:00:00:00:00:1b", attach = null, primary = false } }
       size = {
@@ -364,8 +364,8 @@ run "nic_macs_of_the_primary" {
       version          = "1.0.0"
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
-      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = null } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
+      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
       nics             = { uplink = { mac = null, attach = null, primary = true } }
       size = {
@@ -396,8 +396,8 @@ run "nic_macs_not_the_seeds" {
       version          = "1.0.0"
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
-      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = null } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
+      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
       nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }, edge = { mac = "02:00:00:00:00:0b", attach = null, primary = false } }
       size = {
@@ -425,8 +425,8 @@ run "nic_macs_without_seed_nics" {
       version          = "1.0.0"
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
-      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = null } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
+      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
       nics             = null
       size = {

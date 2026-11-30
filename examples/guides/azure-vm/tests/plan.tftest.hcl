@@ -7,11 +7,11 @@ mock_provider "azurerm" {}
 mock_provider "stowage" {}
 
 variables {
-  installer    = "registry.example.com/notes/notes-installer@sha256:0000000000000000000000000000000000000000000000000000000000000000"
-  name         = "notes1"
-  hostname     = "notes1"
-  vm_address   = "notes1.lan"
-  ssh_key_file = "tests/id_test"
+  installer      = "registry.example.com/notes/notes-installer@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  name           = "notes1"
+  hostname       = "notes1"
+  vm_address     = "notes1.lan"
+  ssh_key_file   = "tests/id_test"
   resource_group = "rg"
   location       = "westeurope"
   subnet_id      = "/subscriptions/12345678-1234-9876-4563-123456789012/resourceGroups/rg/providers/Microsoft.Network/virtualNetworks/vn/subnets/sn"
@@ -27,8 +27,8 @@ override_resource {
     ctl_path         = "/cache/notes-stow"
     known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
     user_data        = "#cloud-config\n"
-    disk             = { azure = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = "notes-0123456789ab" } }
-    disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+    disk             = { azure = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = "notes-0123456789ab" } }
+    disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
     app_gib          = 20
     nics             = {}
     size = {

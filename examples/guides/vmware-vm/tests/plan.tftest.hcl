@@ -33,8 +33,8 @@ override_resource {
     ctl_path         = "/cache/notes-stow"
     known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
     user_data        = "#cloud-config\n"
-    disk             = { vmware = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = "notes-0123456789ab" } }
-    disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+    disk             = { vmware = { format = "ova", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 64, disk_gib = 64, cloud_image = null } }
+    disk_file        = { path = "/d/n.ova", format = "ova", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 64, disk_gib = 64 }
     app_gib          = 20
     nics             = {}
     size = {
@@ -54,12 +54,57 @@ override_resource {
 run "from_the_seed" {
   command = plan
   assert {
-    condition     = vsphere_virtual_machine.vm.num_cpus == 2 && vsphere_virtual_machine.vm.memory == 4096 && vsphere_virtual_machine.vm.disk[0].size == 43
-    error_message = "the VM from the seed"
+    condition     = vsphere_virtual_machine.vm.num_cpus == 2 && vsphere_virtual_machine.vm.memory == 4096 && vsphere_virtual_machine.vm.disk[0].size == 64
+    error_message = "the VM from the seed: its disk never under the OVA's capacity"
+  }
+  assert {
+    condition     = vsphere_virtual_machine.vm.disk[0].controller_type == "sata" && vsphere_virtual_machine.vm.disk[0].unit_number == 0 && vsphere_virtual_machine.vm.sata_controller_count == 1 && vsphere_virtual_machine.vm.guest_id == "other4xLinux64Guest"
+    error_message = "the VM as its OVA declares it: its guest type, its disk on the SATA controller"
   }
   assert {
     condition     = stowage_vm_install.vm.version == "1.0.0" && stowage_vm_install.vm.short_name == "notes" && stowage_vm_install.vm.platform == "vmware" && stowage_vm_install.vm.host == "notes1.lan"
     error_message = "the install from the seed"
+  }
+}
+
+# More app space than the OVA's capacity leaves: Kairos's share and the app's.
+run "a_disk_past_the_ovas_capacity" {
+  command = plan
+  variables {
+    app_gib = 50
+  }
+  assert {
+    condition     = vsphere_virtual_machine.vm.disk[0].size == 73
+    error_message = "os_gib plus app_gib past image_gib"
+  }
+}
+
+# A seed from an installer that gives no image_gib: os_gib plus app_gib, no floor.
+run "a_seed_without_image_gib" {
+  command = plan
+  override_resource {
+    target = stowage_vm_seed.vm
+    values = {
+      id               = "SHA256:x"
+      short_name       = "notes"
+      version          = "1.0.0"
+      ctl_path         = "/cache/notes-stow"
+      known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
+      user_data        = "#cloud-config\n"
+      disk             = { vmware = { format = "ova", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = null, disk_gib = 64, cloud_image = null } }
+      disk_file        = { path = "/d/n.ova", format = "ova", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = null, disk_gib = 64 }
+      app_gib          = 20
+      nics             = {}
+      size = {
+        cpus       = { min = 1, recommended = 2 }
+        memory_mib = { min = 1024, recommended = 4096 }
+        app_gib    = { min = 4, recommended = 20 }
+      }
+    }
+  }
+  assert {
+    condition     = vsphere_virtual_machine.vm.disk[0].size == 43
+    error_message = "os_gib plus app_gib without image_gib"
   }
 }
 
@@ -83,8 +128,8 @@ run "the_seeds_mac" {
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
       user_data        = "#cloud-config\n"
-      disk             = { vmware = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = "notes-0123456789ab" } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { vmware = { format = "ova", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 64, disk_gib = 64, cloud_image = null } }
+      disk_file        = { path = "/d/n.ova", format = "ova", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 64, disk_gib = 64 }
       app_gib          = 20
       nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true } }
       size = {
@@ -119,8 +164,8 @@ run "a_primary_without_a_mac" {
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
       user_data        = "#cloud-config\n"
-      disk             = { vmware = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = "notes-0123456789ab" } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { vmware = { format = "ova", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 64, disk_gib = 64, cloud_image = null } }
+      disk_file        = { path = "/d/n.ova", format = "ova", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 64, disk_gib = 64 }
       app_gib          = 20
       nics             = { uplink = { mac = null, attach = null, primary = true } }
       size = {
@@ -157,8 +202,8 @@ run "a_secondary_without_a_mac" {
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
       user_data        = "#cloud-config\n"
-      disk             = { vmware = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = "notes-0123456789ab" } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { vmware = { format = "ova", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 64, disk_gib = 64, cloud_image = null } }
+      disk_file        = { path = "/d/n.ova", format = "ova", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 64, disk_gib = 64 }
       app_gib          = 20
       nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }, edge = { mac = null, attach = null, primary = false } }
       size = {
@@ -193,8 +238,8 @@ run "a_role_the_seed_does_not_name" {
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
       user_data        = "#cloud-config\n"
-      disk             = { vmware = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = "notes-0123456789ab" } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { vmware = { format = "ova", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 64, disk_gib = 64, cloud_image = null } }
+      disk_file        = { path = "/d/n.ova", format = "ova", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 64, disk_gib = 64 }
       app_gib          = 20
       nics             = { uplink = { mac = null, attach = null, primary = true } }
       size = {
@@ -230,8 +275,8 @@ run "two_nics_share_a_mac" {
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
       user_data        = "#cloud-config\n"
-      disk             = { vmware = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = "notes-0123456789ab" } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { vmware = { format = "ova", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 64, disk_gib = 64, cloud_image = null } }
+      disk_file        = { path = "/d/n.ova", format = "ova", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 64, disk_gib = 64 }
       app_gib          = 20
       nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }, edge = { mac = "02:00:00:00:00:0b", attach = null, primary = false } }
       size = {
@@ -266,8 +311,8 @@ run "each_nic_its_own_mac" {
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
       user_data        = "#cloud-config\n"
-      disk             = { vmware = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = "notes-0123456789ab" } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { vmware = { format = "ova", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 64, disk_gib = 64, cloud_image = null } }
+      disk_file        = { path = "/d/n.ova", format = "ova", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 64, disk_gib = 64 }
       app_gib          = 20
       nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }, edge = { mac = "02:00:00:00:00:0b", attach = null, primary = false } }
       size = {
@@ -303,8 +348,8 @@ run "nic_macs" {
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
       user_data        = "#cloud-config\n"
-      disk             = { vmware = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = "notes-0123456789ab" } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { vmware = { format = "ova", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 64, disk_gib = 64, cloud_image = null } }
+      disk_file        = { path = "/d/n.ova", format = "ova", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 64, disk_gib = 64 }
       app_gib          = 20
       nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }, edge = { mac = "02:00:00:00:00:1b", attach = null, primary = false } }
       size = {
@@ -346,8 +391,8 @@ run "nic_macs_not_the_seeds" {
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
       user_data        = "#cloud-config\n"
-      disk             = { vmware = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = "notes-0123456789ab" } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { vmware = { format = "ova", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 64, disk_gib = 64, cloud_image = null } }
+      disk_file        = { path = "/d/n.ova", format = "ova", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 64, disk_gib = 64 }
       app_gib          = 20
       nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }, edge = { mac = "02:00:00:00:00:0b", attach = null, primary = false } }
       size = {
@@ -383,8 +428,8 @@ run "nic_macs_and_a_seed_mac" {
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
       user_data        = "#cloud-config\n"
-      disk             = { vmware = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = "notes-0123456789ab" } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { vmware = { format = "ova", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 64, disk_gib = 64, cloud_image = null } }
+      disk_file        = { path = "/d/n.ova", format = "ova", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 64, disk_gib = 64 }
       app_gib          = 20
       nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }, edge = { mac = "02:00:00:00:00:0b", attach = null, primary = false } }
       size = {
@@ -419,8 +464,8 @@ run "nic_macs_without_seed_nics" {
       ctl_path         = "/cache/notes-stow"
       known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
       user_data        = "#cloud-config\n"
-      disk             = { vmware = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = "notes-0123456789ab" } }
-      disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+      disk             = { vmware = { format = "ova", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 64, disk_gib = 64, cloud_image = null } }
+      disk_file        = { path = "/d/n.ova", format = "ova", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 64, disk_gib = 64 }
       app_gib          = 20
       nics             = null
       size = {

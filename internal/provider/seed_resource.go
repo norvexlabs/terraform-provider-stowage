@@ -34,11 +34,11 @@ import (
 // fetched and the registry read.
 const seedTimeout = 10 * time.Minute
 
-var diskType = map[string]attr.Type{"format": types.StringType, "image": types.StringType, "os_gib": types.Int64Type, "disk_gib": types.Int64Type, "cloud_image": types.StringType}
+var diskType = map[string]attr.Type{"format": types.StringType, "image": types.StringType, "os_gib": types.Int64Type, "image_gib": types.Int64Type, "disk_gib": types.Int64Type, "cloud_image": types.StringType}
 
 var nicType = map[string]attr.Type{"mac": types.StringType, "attach": types.StringType, "primary": types.BoolType}
 
-var diskFileType = map[string]attr.Type{"path": types.StringType, "format": types.StringType, "sha256": types.StringType, "disk_gib": types.Int64Type}
+var diskFileType = map[string]attr.Type{"path": types.StringType, "format": types.StringType, "sha256": types.StringType, "image_gib": types.Int64Type, "disk_gib": types.Int64Type}
 
 var boundType = types.ObjectType{AttrTypes: map[string]attr.Type{"min": types.Int64Type, "recommended": types.Int64Type}}
 
@@ -200,13 +200,13 @@ func (r *seedResource) Schema(ctx context.Context, _ resource.SchemaRequest, res
 			"fingerprint":      out("The one-time host key's SHA256 fingerprint, as ssh prints it.", false),
 			"host_key_private": out("The one-time host key's OpenSSH private key, which the VM serves until its install and the reboot after it.", true),
 			"disk": schema.MapAttribute{Computed: true, ElementType: types.ObjectType{AttrTypes: diskType},
-				MarkdownDescription: "Per platform the registry holds a disk for, the disk it boots: `format`, `image` (by digest), `os_gib` (what Kairos takes of the VM's disk), `disk_gib` (the VM's disk size to create: `os_gib` plus `app_gib`) and, on a cloud the release publishes to, `cloud_image`, the name `ship --disks` registered its image under there (null otherwise; the ship registered it only when it had that cloud's settings: check it exists).",
+				MarkdownDescription: "Per platform the registry holds a disk for, the disk it boots: `format`, `image` (by digest), `os_gib` (what Kairos takes of the VM's disk), `image_gib` (the least disk a VM of it is made with: an OVA's declared capacity, which the platform refuses to go under; `os_gib` for a format the platform grows; null from an installer made before Stowage 0.52.0), `disk_gib` (the VM's disk size to create: `os_gib` plus `app_gib`, never under `image_gib`) and, on a cloud the release publishes to, `cloud_image`, the name `ship --disks` registered its image under there (null otherwise; the ship registered it only when it had that cloud's settings: check it exists).",
 				PlanModifiers:       []planmodifier.Map{mapplanmodifier.UseStateForUnknown()}},
 			"meta_data": out("The NoCloud `meta-data` beside `user_data` (`instance-id`, `local-hostname`), for a hypervisor that builds its own seed ISO.", false),
 			"app_gib": schema.Int64Attribute{Computed: true, MarkdownDescription: "The app's space the release recommends, which each disk's `disk_gib` adds to `os_gib`.",
 				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()}},
 			"disk_file": schema.ObjectAttribute{Computed: true, AttributeTypes: diskFileType,
-				MarkdownDescription: "With `disk_dir`: the `platform`'s disk as a file — `path` (absolute), `format`, `sha256` of its bytes and `disk_gib`; null otherwise.",
+				MarkdownDescription: "With `disk_dir`: the `platform`'s disk as a file — `path` (absolute), `format`, `sha256` of its bytes, `image_gib` and `disk_gib`, as `disk`'s; null otherwise.",
 				PlanModifiers:       []planmodifier.Object{objectplanmodifier.UseStateForUnknown()}},
 			"await_tls": schema.BoolAttribute{Computed: true, MarkdownDescription: "The VM's first install waits for a `byo` certificate given over SSH (`tls = \"byo\"`).",
 				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()}},
@@ -350,7 +350,7 @@ func (r *seedResource) Create(ctx context.Context, req resource.CreateRequest, r
 			cloud = types.StringValue(dk.CloudImage)
 		}
 		disks[p] = types.ObjectValueMust(diskType, map[string]attr.Value{"format": types.StringValue(dk.Format), "image": types.StringValue(dk.Image),
-			"os_gib": types.Int64Value(dk.OSGiB), "disk_gib": types.Int64Value(dk.DiskGiB), "cloud_image": cloud})
+			"os_gib": types.Int64Value(dk.OSGiB), "image_gib": gibOrNull(dk.ImageGiB), "disk_gib": types.Int64Value(dk.DiskGiB), "cloud_image": cloud})
 	}
 	m.Disk = types.MapValueMust(types.ObjectType{AttrTypes: diskType}, disks)
 	m.MetaData = types.StringValue(seed.MetaData)
@@ -359,7 +359,7 @@ func (r *seedResource) Create(ctx context.Context, req resource.CreateRequest, r
 	m.DiskFile = types.ObjectNull(diskFileType)
 	if f := seed.DiskFile; f != nil {
 		m.DiskFile = types.ObjectValueMust(diskFileType, map[string]attr.Value{"path": types.StringValue(f.Path), "format": types.StringValue(f.Format),
-			"sha256": types.StringValue(f.SHA256), "disk_gib": types.Int64Value(f.DiskGiB)})
+			"sha256": types.StringValue(f.SHA256), "image_gib": gibOrNull(f.ImageGiB), "disk_gib": types.Int64Value(f.DiskGiB)})
 	}
 	m.NICs = types.MapNull(types.ObjectType{AttrTypes: nicType})
 	if seed.Interfaces == nil {
@@ -519,3 +519,12 @@ func (r *seedResource) Update(ctx context.Context, req resource.UpdateRequest, r
 
 // Delete forgets the seed: it created nothing.
 func (r *seedResource) Delete(context.Context, resource.DeleteRequest, *resource.DeleteResponse) {}
+
+// gibOrNull is a size the seed gives, null when it gives none (0: an installer that does not know
+// the field; no image is 0 GiB).
+func gibOrNull(n int64) types.Int64 {
+	if n == 0 {
+		return types.Int64Null()
+	}
+	return types.Int64Value(n)
+}

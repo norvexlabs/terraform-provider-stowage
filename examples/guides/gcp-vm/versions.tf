@@ -1,7 +1,8 @@
 terraform {
   required_version = ">= 1.11.0"
   required_providers {
-    # Pinned exactly, with its checksums in .terraform.lock.hcl.
+    # Pinned exactly: `tofu init` writes their checksums in .terraform.lock.hcl, which a root of
+    # your own commits.
     google = {
       source  = "hashicorp/google"
       version = "8.7.0"

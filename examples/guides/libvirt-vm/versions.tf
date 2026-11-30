@@ -1,7 +1,8 @@
 terraform {
   required_version = ">= 1.11.0"
   required_providers {
-    # Pinned exactly, with its checksums in .terraform.lock.hcl.
+    # Pinned exactly: `tofu init` writes their checksums in .terraform.lock.hcl, which a root of
+    # your own commits.
     libvirt = {
       source  = "dmacvicar/libvirt"
       version = "0.9.9"

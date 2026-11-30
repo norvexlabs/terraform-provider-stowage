@@ -18,7 +18,7 @@ own root. Each README lists its resources' import IDs, for a VM made by Stowage 
 | [`truenas-vm`](https://github.com/norvexlabs/terraform-provider-stowage/tree/main/examples/guides/truenas-vm) | `truenas/truenas` 1.9.1, with Stowage's `vm truenas` steps | proven (`make acc-vm`), but `extra_nics` |
 | [`proxmox-vm`](https://github.com/norvexlabs/terraform-provider-stowage/tree/main/examples/guides/proxmox-vm) | `bpg/proxmox` 0.117.0 | preview |
 | [`libvirt-vm`](https://github.com/norvexlabs/terraform-provider-stowage/tree/main/examples/guides/libvirt-vm) | `dmacvicar/libvirt` 0.9.9 | preview (the domain applied against libvirtd under QEMU, `make acc-libvirt`; not on a KVM host) |
-| [`vmware-vm`](https://github.com/norvexlabs/terraform-provider-stowage/tree/main/examples/guides/vmware-vm) | `vmware/vsphere` 2.17.1 | preview |
+| [`vmware-vm`](https://github.com/norvexlabs/terraform-provider-stowage/tree/main/examples/guides/vmware-vm) | `vmware/vsphere` 2.18.0 | preview |
 | [`aws-vm`](https://github.com/norvexlabs/terraform-provider-stowage/tree/main/examples/guides/aws-vm) | `hashicorp/aws` 6.69.1 | preview |
 | [`azure-vm`](https://github.com/norvexlabs/terraform-provider-stowage/tree/main/examples/guides/azure-vm) | `hashicorp/azurerm` 5.10.0 | preview |
 | [`gcp-vm`](https://github.com/norvexlabs/terraform-provider-stowage/tree/main/examples/guides/gcp-vm) | `hashicorp/google` 8.7.0 | preview |
@@ -39,7 +39,9 @@ Every root, in order:
    `user_data` is the instance's user data;
 3. the platform's resources make the VM: its disk from `disk[<platform>]` (a hypervisor's import
    of `disk_file`; a cloud's image, the one `ship --disks` registered — `cloud_image`, looked up by
-   name — else `image_id`, which a cloud's `image/` root registers), sized `os_gib` plus `app_gib`;
+   name — else `image_id`, which a cloud's `image/` root registers), sized `os_gib` plus `app_gib`,
+   never under `image_gib` (the least disk: an OVA's declared capacity, which vSphere does not
+   shrink);
    its NICs by `nic_roles` (the roles, the primary first: known at plan, as the seed is made in
    the same apply; a release naming more than one NIC with a role missing there is refused), each
    with the MAC a hypervisor's root's `nic_macs` gives its role (role → MAC, given to the seed too:

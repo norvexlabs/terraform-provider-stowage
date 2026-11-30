@@ -1,14 +1,15 @@
 terraform {
   required_version = ">= 1.11.0"
   required_providers {
-    # Pinned exactly, with its checksums in .terraform.lock.hcl.
+    # Pinned exactly: `tofu init` writes their checksums in .terraform.lock.hcl, which a root of
+    # your own commits.
     vsphere = {
       source  = "vmware/vsphere"
-      version = "2.17.1"
+      version = "2.18.0"
     }
     external = {
       source  = "hashicorp/external"
-      version = "2.3.5"
+      version = "2.4.2"
     }
     stowage = {
       source  = "norvexlabs/stowage"

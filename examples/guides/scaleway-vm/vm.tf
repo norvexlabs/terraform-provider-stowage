@@ -49,7 +49,7 @@ data "scaleway_instance_ip" "given" {
 }
 
 locals {
-  ip_id   = var.ip_id == "" ? scaleway_instance_ip.vm[0].id : data.scaleway_instance_ip.given[0].id
+  ip_id          = var.ip_id == "" ? scaleway_instance_ip.vm[0].id : data.scaleway_instance_ip.given[0].id
   public_address = var.ip_id == "" ? scaleway_instance_ip.vm[0].address : data.scaleway_instance_ip.given[0].address
 }
 

@@ -3,6 +3,29 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
+## [0.10.0]
+
+For Stowage 0.52.0 or later with `image_gib`.
+
+### Added
+
+- `stowage_vm_seed`'s `disk` and `disk_file` give `image_gib`: the least disk a VM of it is
+  made with — an OVA's declared capacity, which the platform refuses to go under; `os_gib` for a
+  format the platform grows. Null from an installer made before Stowage 0.52.0. A `tofu test` that overrides
+  `stowage_vm_seed` gives `image_gib` in each `disk` and `disk_file` object (null will do).
+
+### Fixed
+
+- The vSphere example makes the VM as its OVA declares it: the OVA's guest type, its disk on the
+  SATA controller (with the provider's default SCSI one, the OVA's disk was left unmanaged beside
+  a blank one), the disk never under the OVA's capacity. A DRS or Storage DRS move is no longer
+  undone by the next apply, an apply from another machine no longer replaces the seed ISO the
+  running VM holds, and a new seed uploads a new ISO before the old one goes. It pins
+  vmware/vsphere 2.18.0 and hashicorp/external 2.4.2, and its README says the VM runs VMware tools.
+  A VM made with the earlier example is planned to change its disk's controller and guest type,
+  which vSphere does not do in place: make it again, or keep its earlier `disk` block and
+  `guest_id` (the README says how).
+
 ## [0.9.0] - 2026-11-27
 
 For Stowage 0.50.0 or later with `ssh_allow` on `stowage_vm_install`.

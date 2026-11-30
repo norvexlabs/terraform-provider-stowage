@@ -12,7 +12,7 @@ variables {
   hostname     = "notes1"
   vm_address   = "notes1.lan"
   ssh_key_file = "tests/id_test"
-  zone           = "fr-par-1"
+  zone         = "fr-par-1"
 }
 
 override_resource {
@@ -24,8 +24,8 @@ override_resource {
     ctl_path         = "/cache/notes-stow"
     known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
     user_data        = "#cloud-config\n"
-    disk             = { scaleway = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, disk_gib = 43, cloud_image = "notes-0123456789ab" } }
-    disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", disk_gib = 43 }
+    disk             = { scaleway = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = "notes-0123456789ab" } }
+    disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
     app_gib          = 20
     nics             = {}
     size = {
