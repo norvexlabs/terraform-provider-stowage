@@ -40,6 +40,10 @@ var nicType = map[string]attr.Type{"mac": types.StringType, "attach": types.Stri
 
 var diskFileType = map[string]attr.Type{"path": types.StringType, "format": types.StringType, "sha256": types.StringType, "image_gib": types.Int64Type, "disk_gib": types.Int64Type}
 
+var netbootType = map[string]attr.Type{"base_url": types.StringType, "script_name": types.StringType, "boot_script": types.StringType, "config_url": types.StringType,
+	"user_data_name": types.StringType, "kernel_name": types.StringType, "initrd_name": types.StringType, "rootfs_name": types.StringType,
+	"ca_name": types.StringType, "ca_pem": types.StringType, "files": types.MapType{ElemType: types.StringType}}
+
 var boundType = types.ObjectType{AttrTypes: map[string]attr.Type{"min": types.Int64Type, "recommended": types.Int64Type}}
 
 var sizeType = map[string]attr.Type{"cpus": boundType, "memory_mib": boundType, "app_gib": boundType}
@@ -69,6 +73,7 @@ type seedModel struct {
 	AddHosts       types.Map      `tfsdk:"add_hosts"`
 	Interfaces     types.Map      `tfsdk:"interfaces"`
 	Device         types.String   `tfsdk:"device"`
+	BaseURL        types.String   `tfsdk:"base_url"`
 	TLS            types.String   `tfsdk:"tls"`
 	Domains        types.Map      `tfsdk:"domains"`
 	HTTPPort       types.Int64    `tfsdk:"http_port"`
@@ -89,6 +94,7 @@ type seedModel struct {
 	MetaData       types.String   `tfsdk:"meta_data"`
 	AppGiB         types.Int64    `tfsdk:"app_gib"`
 	DiskFile       types.Object   `tfsdk:"disk_file"`
+	Netboot        types.Object   `tfsdk:"netboot"`
 	AwaitTLS       types.Bool     `tfsdk:"await_tls"`
 	NICs           types.Map      `tfsdk:"nics"`
 	CtlPath        types.String   `tfsdk:"ctl_path"`
@@ -161,14 +167,14 @@ func (r *seedResource) Schema(ctx context.Context, _ resource.SchemaRequest, res
 			},
 			"platform": schema.StringAttribute{
 				Required:            true,
-				MarkdownDescription: "Where the VM runs (`--platform`): `truenas`, `proxmox`, `libvirt`, `vmware`, `hyperv`, `azure`, `gcp`, `aws`, `scaleway` or `metal`. It decides the disk format and how the cloud-config reaches the VM; the installer refuses one the registry holds no disk for, naming those it offers.",
+				MarkdownDescription: "Where the VM runs (`--platform`): `truenas`, `proxmox`, `libvirt`, `vmware`, `hyperv`, `azure`, `gcp`, `aws`, `scaleway`, `metal` or `metal-ipxe` (bare metal booted from the network by iPXE: `netboot`). It decides the disk format and how the cloud-config reaches the VM; the installer refuses one the registry holds no disk for, naming those it offers.",
 				PlanModifiers:       replaceS,
 			},
 			"hostname":       str("The VM's host name (`--hostname`); left out, the project's name."),
 			"user":           str("The VM's administrator, who logs in over SSH (`--user`); left out, the installer's default."),
 			"ssh_public_key": str("The administrator's SSH public key (`--ssh-key`, given as a file), e.g. `file(\"~/.ssh/id_ed25519.pub\")`; left out, the installer's default key of the machine running OpenTofu."),
 			"channel":        str("The channel the VM's first install follows (`--channel`); left out, the release's."),
-			"network":        str("`dhcp` (the default) or `static` (`--network`).", stringvalidator.OneOf("dhcp", "static")),
+			"network":        str("`dhcp` (the default), `static` or `boot` (`--network`). `boot` (`metal-ipxe` alone, which the installer decides): the address the network boot gave the machine, kept static from then on; the installer refuses it with `address`, `gateway`, `dns` or `ipv6`.", stringvalidator.OneOf("dhcp", "static", "boot")),
 			"address":        str("With `network = \"static\"`: the address with its prefix, e.g. `192.0.2.10/24` (`--address`)."),
 			"gateway":        str("With `network = \"static\"`: the gateway (`--gateway`)."),
 			"dns":            list("With `network = \"static\"`: the DNS servers (`--dns`)."),
@@ -181,7 +187,8 @@ func (r *seedResource) Schema(ctx context.Context, _ resource.SchemaRequest, res
 			"timezone":     str("The VM's IANA time zone (`--timezone`); left out, UTC."),
 			"add_hosts":    smap("Host records, name → IP (`--add-host NAME=IP`)."),
 			"interfaces":   smap("NICs the release names, role → spec (`--interface ROLE=SPEC`)."),
-			"device":       str("`metal`: the disk the OS installs on (`--device`), wiped."),
+			"device":       str("`metal` and `metal-ipxe`: the disk the OS installs on (`--device`), wiped."),
+			"base_url":     str("`metal-ipxe`: the https URL of the directory the machine reads its files from (`--base-url`): the boot script, the cloud-config, the release's kernel, initrd and root filesystem and the CA, as `netboot` names them. The installer refuses it on another platform, and a URL that is not https, has a user, a query or a fragment, or holds a space, a quote, `$`, `;` or a backslash; a trailing `/` is dropped."),
 			"tls":          str("The front's TLS mode (`--tls`): `acme`, `dns-cloudflare`, `internal` or `byo`. With `byo` the VM's first install waits for the certificate, its key and CA, given over SSH by `stowage_vm_install`'s `given_wo` (its `tls` section); the seed carries none (`await_tls`).", stringvalidator.OneOf(TLSModes...)),
 			"domains":      smap("Route → domain (`--domains route=host,…`)."),
 			"http_port":    port("The VM's HTTP port in a TLS mode (`--http-port`)."),
@@ -206,7 +213,10 @@ func (r *seedResource) Schema(ctx context.Context, _ resource.SchemaRequest, res
 			"app_gib": schema.Int64Attribute{Computed: true, MarkdownDescription: "The app's space the release recommends, which each disk's `disk_gib` adds to `os_gib`.",
 				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()}},
 			"disk_file": schema.ObjectAttribute{Computed: true, AttributeTypes: diskFileType,
-				MarkdownDescription: "With `disk_dir`: the `platform`'s disk as a file — `path` (absolute), `format`, `sha256` of its bytes, `image_gib` and `disk_gib`, as `disk`'s; null otherwise.",
+				MarkdownDescription: "With `disk_dir`: the `platform`'s disk as a file — `path` (absolute), `format`, `sha256` of its bytes, `image_gib` and `disk_gib`, as `disk`'s; null otherwise, and on `metal-ipxe`, whose files `netboot` names.",
+				PlanModifiers:       []planmodifier.Object{objectplanmodifier.UseStateForUnknown()}},
+			"netboot": schema.ObjectAttribute{Computed: true, AttributeTypes: netbootType,
+				MarkdownDescription: "On `metal-ipxe`: what the machine reads at `base_url`, each file under its name there — `base_url` (without its trailing `/`), `script_name` and `boot_script` (the boot script its iPXE chains: the hosting provider's iPXE script URL, or a DHCP server's boot file name, is `<base_url>/<script_name>`), `config_url` and `user_data_name` (`user_data`, served under that name at `config_url`), `kernel_name`, `initrd_name` and `rootfs_name` (the release's files), `ca_name` and `ca_pem` (with `registry_ca`: the CA the boot script gives the installer as its one CA, served under `ca_name`, so the files are then served with a certificate of that CA; null otherwise) and `files` (with `disk_dir`: each of the release's three files' absolute path, by its name, unpacked from the `netboot` disk, which is not kept; null otherwise). The served cloud-config holds the one-time host key's private key: its name and the boot script's carry a random token, so serve the directory with no index, and remove it once the first boot is done. Null on another platform.",
 				PlanModifiers:       []planmodifier.Object{objectplanmodifier.UseStateForUnknown()}},
 			"await_tls": schema.BoolAttribute{Computed: true, MarkdownDescription: "The VM's first install waits for a `byo` certificate given over SSH (`tls = \"byo\"`).",
 				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()}},
@@ -361,6 +371,7 @@ func (r *seedResource) Create(ctx context.Context, req resource.CreateRequest, r
 		m.DiskFile = types.ObjectValueMust(diskFileType, map[string]attr.Value{"path": types.StringValue(f.Path), "format": types.StringValue(f.Format),
 			"sha256": types.StringValue(f.SHA256), "image_gib": gibOrNull(f.ImageGiB), "disk_gib": types.Int64Value(f.DiskGiB)})
 	}
+	m.Netboot = seedNetboot(seed.Netboot)
 	m.NICs = types.MapNull(types.ObjectType{AttrTypes: nicType})
 	if seed.Interfaces == nil {
 		resp.Diagnostics.AddWarning("The seed names no NIC",
@@ -387,6 +398,32 @@ func (r *seedResource) Create(ctx context.Context, req resource.CreateRequest, r
 	m.AwaitGiven = given
 	m.Size, m.Firewall = seedSize(seed.Size), seedFirewall(ctx, seed.Firewall, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
+}
+
+// seedNetboot is the seed's netboot block as its attribute: null without one; ca_name and ca_pem
+// null without a CA, files null without a file.
+func seedNetboot(n *installer.SeedNetboot) types.Object {
+	if n == nil {
+		return types.ObjectNull(netbootType)
+	}
+	opt := func(v string) types.String {
+		if v == "" {
+			return types.StringNull()
+		}
+		return types.StringValue(v)
+	}
+	files := types.MapNull(types.StringType)
+	if len(n.Files) > 0 {
+		vs := map[string]attr.Value{}
+		for k, v := range n.Files {
+			vs[k] = types.StringValue(v)
+		}
+		files = types.MapValueMust(types.StringType, vs)
+	}
+	return types.ObjectValueMust(netbootType, map[string]attr.Value{"base_url": types.StringValue(n.BaseURL), "script_name": types.StringValue(n.ScriptName),
+		"boot_script": types.StringValue(n.BootScript), "config_url": types.StringValue(n.ConfigURL), "user_data_name": types.StringValue(n.UserDataName),
+		"kernel_name": types.StringValue(n.KernelName), "initrd_name": types.StringValue(n.InitrdName), "rootfs_name": types.StringValue(n.RootfsName),
+		"ca_name": opt(n.CAName), "ca_pem": opt(n.CAPEM), "files": files})
 }
 
 // seedSize is the seed's size as its attribute: null without one.
@@ -450,7 +487,7 @@ func (r *seedResource) seedArgs(ctx context.Context, m *seedModel, diags *diag.D
 		Platform: m.Platform.ValueString(), Hostname: m.Hostname.ValueString(), User: m.User.ValueString(),
 		Channel: m.Channel.ValueString(), Network: m.Network.ValueString(), Address: m.Address.ValueString(),
 		Gateway: m.Gateway.ValueString(), Address6: m.Address6.ValueString(), Gateway6: m.Gateway6.ValueString(),
-		TuneProfile: m.TuneProfile.ValueString(), Timezone: m.Timezone.ValueString(), Device: m.Device.ValueString(),
+		TuneProfile: m.TuneProfile.ValueString(), Timezone: m.Timezone.ValueString(), Device: m.Device.ValueString(), BaseURL: m.BaseURL.ValueString(),
 		TLS: m.TLS.ValueString(), IPv6: m.IPv6.ValueBool(), HTTPPort: m.HTTPPort.ValueInt64(), HTTPSPort: m.HTTPSPort.ValueInt64(),
 		DNS: list(m.DNS), SSHAllow: list(m.SSHAllow),
 		Hosts: stringMap(ctx, m.AddHosts, diags), Interfaces: stringMap(ctx, m.Interfaces, diags),

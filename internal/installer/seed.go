@@ -30,8 +30,12 @@ type Seed struct {
 	MetaData string `json:"meta_data"`
 	// AppGiB is the app's space the release recommends, which each disk's DiskGiB adds.
 	AppGiB int64 `json:"app_gib"`
-	// DiskFile is the platform's disk written as a file (--disk-dir); nil otherwise.
+	// DiskFile is the platform's disk written as a file (--disk-dir); nil otherwise, and on a
+	// netbooted machine, whose files Netboot names.
 	DiskFile *SeedDiskFile `json:"disk_file"`
+	// Netboot is what a netbooted machine (metal-ipxe) reads at its base URL; nil on another
+	// platform, and from an installer made before Stowage 0.53.0.
+	Netboot *SeedNetboot `json:"netboot"`
 	// AwaitSecrets and AwaitTLS: the first install waits for a secrets export (--await-secrets),
 	// or for a byo certificate (--tls byo), given over SSH.
 	AwaitSecrets bool `json:"await_secrets"`
@@ -113,6 +117,49 @@ type SeedDiskFile struct {
 	DiskGiB  int64  `json:"disk_gib"`
 }
 
+// SeedNetboot is what a netbooted machine reads at BaseURL, each file under its name there: the
+// boot script its iPXE chains (BootScript, as ScriptName), the cloud-config (the seed's user_data,
+// as UserDataName, at ConfigURL), the release's kernel, initrd and root filesystem (Files, by name,
+// with --disk-dir), and with a registry CA, the CA the boot script gives the installer (CAPEM, as
+// CAName).
+type SeedNetboot struct {
+	BaseURL      string            `json:"base_url"`
+	ScriptName   string            `json:"script_name"`
+	BootScript   string            `json:"boot_script"`
+	ConfigURL    string            `json:"config_url"`
+	UserDataName string            `json:"user_data_name"`
+	KernelName   string            `json:"kernel_name"`
+	InitrdName   string            `json:"initrd_name"`
+	RootfsName   string            `json:"rootfs_name"`
+	CAName       string            `json:"ca_name"`
+	CAPEM        string            `json:"ca_pem"`
+	Files        map[string]string `json:"files"`
+}
+
+// check refuses a netboot block a root could not serve: a base URL that is not https, a name or
+// the boot script missing, a CA's name without its PEM (or the reverse), a file not by an absolute
+// path.
+func (n *SeedNetboot) check() error {
+	if !strings.HasPrefix(n.BaseURL, "https://") {
+		return fmt.Errorf("netboot.base_url %q is not an https URL", n.BaseURL)
+	}
+	for k, v := range map[string]string{"script_name": n.ScriptName, "boot_script": n.BootScript, "config_url": n.ConfigURL, "user_data_name": n.UserDataName,
+		"kernel_name": n.KernelName, "initrd_name": n.InitrdName, "rootfs_name": n.RootfsName} {
+		if v == "" {
+			return fmt.Errorf("netboot has no %s", k)
+		}
+	}
+	if (n.CAName == "") != (n.CAPEM == "") {
+		return fmt.Errorf("netboot: ca_name and ca_pem go together")
+	}
+	for _, k := range slices.Sorted(maps.Keys(n.Files)) {
+		if k == "" || !strings.HasPrefix(n.Files[k], "/") {
+			return fmt.Errorf("netboot.files: %q is not a name by an absolute path (%q)", k, n.Files[k])
+		}
+	}
+	return nil
+}
+
 // ParseSeed reads `vm seed --json`.
 func ParseSeed(b []byte) (*Seed, error) {
 	const doc = "vm seed --json"
@@ -143,6 +190,11 @@ func ParseSeed(b []byte) (*Seed, error) {
 	}
 	if f := s.DiskFile; f != nil && (!strings.HasPrefix(f.Path, "/") || f.Format == "" || f.SHA256 == "") {
 		return nil, fmt.Errorf("%s: disk_file has no absolute path, format or sha256", doc)
+	}
+	if n := s.Netboot; n != nil {
+		if err := n.check(); err != nil {
+			return nil, fmt.Errorf("%s: %w", doc, err)
+		}
 	}
 	if s.Interfaces != nil {
 		roles := map[string]bool{}
@@ -177,10 +229,12 @@ type SeedArgs struct {
 	Platform, Hostname, User, Channel             string
 	Network, Address, Gateway, Address6, Gateway6 string
 	TuneProfile, Timezone, Device, TLS            string
-	IPv6                                          bool
-	HTTPPort, HTTPSPort                           int64
-	DNS, SSHAllow                                 []string
-	Hosts, Interfaces, Domains, Inputs            map[string]string
+	// BaseURL is where a netbooted machine reads its files (--base-url).
+	BaseURL                            string
+	IPv6                               bool
+	HTTPPort, HTTPSPort                int64
+	DNS, SSHAllow                      []string
+	Hosts, Interfaces, Domains, Inputs map[string]string
 	// SSHPublicKey is the administrator's key, a file on standard input (--ssh-key).
 	SSHPublicKey string
 	Registry     string
@@ -198,7 +252,7 @@ func (a SeedArgs) argv() ([]string, map[string]string, error) {
 		{"--platform", a.Platform}, {"--hostname", a.Hostname}, {"--user", a.User}, {"--channel", a.Channel},
 		{"--network", a.Network}, {"--address", a.Address}, {"--gateway", a.Gateway},
 		{"--address6", a.Address6}, {"--gateway6", a.Gateway6}, {"--tune-profile", a.TuneProfile},
-		{"--timezone", a.Timezone}, {"--device", a.Device}, {"--tls", a.TLS}, {"--registry", a.Registry},
+		{"--timezone", a.Timezone}, {"--device", a.Device}, {"--tls", a.TLS}, {"--base-url", a.BaseURL}, {"--registry", a.Registry},
 		{"--disk-dir", a.DiskDir},
 	} {
 		if f.v == "" {

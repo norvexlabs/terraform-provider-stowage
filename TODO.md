@@ -37,6 +37,11 @@ finished item is deleted, not ticked.
 2. **TrueNAS without the stopgap**: once `truenas/truenas` writes a file to the host, converts an
    image into a zvol and stops a VM before deleting its devices, the TrueNAS root drops Stowage's
    `vm truenas` steps (they are Stowage's TODO too).
+3. **Bare metal booted from the network on i3D.net** (blocked: an i3D.net account): a guide root
+   `examples/guides/i3d-metal`, `stowage_vm_seed` with `platform = "metal-ipxe"`, its `netboot`
+   files served at `base_url`, and the server made by `i3dnet/i3dnet` with `os.ipxe_script_url`
+   set to `<base_url>/<script_name>`; written and applied once the account exists.
+
 ## Could
 
 1. **A crossing to another schema baseline** (`reset-db --new-baseline`, on every shape; on the VM

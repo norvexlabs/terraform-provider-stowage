@@ -310,16 +310,17 @@ func attachments(plan, state types.Map) []installer.Interface {
 
 // consoles are where an operator watches a VM's boot, by platform.
 var consoles = map[string]string{
-	"truenas":  "its display on TrueNAS",
-	"proxmox":  "its console in Proxmox VE",
-	"libvirt":  "`virsh console` on the libvirt host",
-	"vmware":   "its console in vSphere or Workstation",
-	"hyperv":   "its console in Hyper-V Manager",
-	"metal":    "the machine's own screen",
-	"azure":    "its serial console in the Azure portal",
-	"gcp":      "its serial port output in the Google Cloud console",
-	"aws":      "its serial console or system log in the EC2 console",
-	"scaleway": "the instance's Console tab in the Scaleway console",
+	"truenas":    "its display on TrueNAS",
+	"proxmox":    "its console in Proxmox VE",
+	"libvirt":    "`virsh console` on the libvirt host",
+	"vmware":     "its console in vSphere or Workstation",
+	"hyperv":     "its console in Hyper-V Manager",
+	"metal":      "the machine's own screen",
+	"metal-ipxe": "the machine's own screen",
+	"azure":      "its serial console in the Azure portal",
+	"gcp":        "its serial port output in the Google Cloud console",
+	"aws":        "its serial console or system log in the EC2 console",
+	"scaleway":   "the instance's Console tab in the Scaleway console",
 }
 
 // consoleHint is err with where to watch the VM's boot, when platform names a console.

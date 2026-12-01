@@ -756,7 +756,7 @@ func TestVMDestroyWarnsWithoutADiskSet(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 	seed := f.callsOf("vm-seed")[0]
-	if !slices.Contains(seed.argv, "--platform") || !strings.Contains(untarAll(t, seed.stdin)["ssh-key"], ownKey) {
+	if !slices.Contains(seed.argv, "--platform") || !slices.Contains(seed.argv, "--disk-only") || slices.Contains(seed.argv, "--ssh-key") || len(seed.stdin) != 0 {
 		t.Fatalf("vm seed %q", seed.argv)
 	}
 	f.reset()

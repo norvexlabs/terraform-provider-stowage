@@ -429,11 +429,11 @@ func (v VM) NetworkRoles(ctx context.Context) ([]NICRole, error) {
 }
 
 // DiskSet asks the VM's installer whether the registry holds a disk set a VM of its release boots
-// on platform: `sudo -n <short>-stow vm seed --json --platform P --ssh-key FILE [--registry R]`,
-// the release's own check (`vm create` makes a VM from that set), its output discarded (a seed of
-// a throwaway key). nil: it holds one; a *RefusedError: it holds none, as the installer says;
+// on platform: `sudo -n <short>-stow vm seed --json --disk-only --platform P [--registry R]`, the
+// release's own check (`vm create` makes a VM from that set), reading no machine setting, its
+// output discarded. nil: it holds one; a *RefusedError: it holds none, as the installer says;
 // another error: not known.
-func (v VM) DiskSet(ctx context.Context, platform, registry, sshKey string) error {
+func (v VM) DiskSet(ctx context.Context, platform, registry string) error {
 	ctl, err := v.ctl()
 	if err != nil {
 		return err
@@ -443,15 +443,11 @@ func (v VM) DiskSet(ctx context.Context, platform, registry, sshKey string) erro
 			return fmt.Errorf("vm seed: %q is not one argument", a)
 		}
 	}
-	args := []string{"sudo", "-n", ctl, "vm", "seed", "--json", "--platform", platform}
+	args := []string{"sudo", "-n", ctl, "vm", "seed", "--json", "--disk-only", "--platform", platform}
 	if registry != "" {
 		args = append(args, "--registry", registry)
 	}
-	names, stdin, err := filesInput(map[string]string{"ssh-key": strings.TrimSpace(sshKey) + "\n"})
-	if err != nil {
-		return err
-	}
-	stdout, stderr, exit, err := v.Runner.Run(ctx, append([]string{"sh", "-c", RunScript, "sh", ".", names}, args...), stdin)
+	stdout, stderr, exit, err := v.Runner.Run(ctx, args, nil)
 	switch {
 	case err != nil:
 		return fmt.Errorf("vm seed: %w", err)

@@ -219,6 +219,60 @@ func TestParseSeed(t *testing.T) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
 	}
+	if s.Netboot != nil {
+		t.Errorf("netboot from a seed without one: %+v", s.Netboot)
+	}
+}
+
+// A netbooted machine's seed: its netboot block, each of its refusals.
+func TestParseSeedNetboot(t *testing.T) {
+	t.Parallel()
+	good := `{"format":1,"platform":"metal-ipxe","user_data":"#cloud-config\n","known_hosts_line":"vm-seed-host-key ssh-ed25519 ` + edKey + `",
+"fingerprint":"SHA256:x","host_key_private":"-----BEGIN OPENSSH PRIVATE KEY-----\n","disk":{"metal-ipxe":{"format":"netboot","image":"r/notes-disk@sha256:1","os_gib":23,"disk_gib":43}},
+"app_gib":20,"netboot":{"base_url":"https://boot.example.org/notes","script_name":"notes-1.ipxe","boot_script":"#!ipxe\nboot\n",
+"config_url":"https://boot.example.org/notes/notes-1-user-data.yaml","user_data_name":"notes-1-user-data.yaml","kernel_name":"notes-1.0.0-1-kernel",
+"initrd_name":"notes-1.0.0-1-initrd","rootfs_name":"notes-1.0.0-1.squashfs","ca_name":"notes-1-ca.pem","ca_pem":"-----BEGIN CERTIFICATE-----\n",
+"files":{"notes-1.0.0-1-kernel":"/d/notes-1.0.0-1-kernel","notes-1.0.0-1-initrd":"/d/notes-1.0.0-1-initrd","notes-1.0.0-1.squashfs":"/d/notes-1.0.0-1.squashfs"}}}`
+	s, err := ParseSeed([]byte(good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := s.Netboot; n == nil || n.BaseURL != "https://boot.example.org/notes" || n.ScriptName != "notes-1.ipxe" || n.BootScript != "#!ipxe\nboot\n" ||
+		n.ConfigURL != "https://boot.example.org/notes/notes-1-user-data.yaml" || n.UserDataName != "notes-1-user-data.yaml" || n.KernelName != "notes-1.0.0-1-kernel" ||
+		n.InitrdName != "notes-1.0.0-1-initrd" || n.RootfsName != "notes-1.0.0-1.squashfs" || n.CAName != "notes-1-ca.pem" || n.CAPEM == "" ||
+		len(n.Files) != 3 || n.Files["notes-1.0.0-1.squashfs"] != "/d/notes-1.0.0-1.squashfs" || s.DiskFile != nil {
+		t.Errorf("netboot %+v, disk_file %+v", s.Netboot, s.DiskFile)
+	}
+	for name, c := range map[string]struct{ old, new, want string }{
+		"an http base url":    {`"base_url":"https://`, `"base_url":"http://`, "netboot.base_url"},
+		"no base url":         {`"base_url":"https://boot.example.org/notes"`, `"base_url":""`, "netboot.base_url"},
+		"no script name":      {`"script_name":"notes-1.ipxe"`, `"script_name":""`, "netboot has no script_name"},
+		"no boot script":      {`"boot_script":"#!ipxe\nboot\n"`, `"boot_script":""`, "netboot has no boot_script"},
+		"no config url":       {`"config_url":"https://boot.example.org/notes/notes-1-user-data.yaml"`, `"config_url":""`, "netboot has no config_url"},
+		"no user data name":   {`"user_data_name":"notes-1-user-data.yaml"`, `"user_data_name":""`, "netboot has no user_data_name"},
+		"no kernel name":      {`"kernel_name":"notes-1.0.0-1-kernel"`, `"kernel_name":""`, "netboot has no kernel_name"},
+		"no initrd name":      {`"initrd_name":"notes-1.0.0-1-initrd"`, `"initrd_name":""`, "netboot has no initrd_name"},
+		"no rootfs name":      {`"rootfs_name":"notes-1.0.0-1.squashfs"`, `"rootfs_name":""`, "netboot has no rootfs_name"},
+		"a CA without PEM":    {`"ca_pem":"-----BEGIN CERTIFICATE-----\n"`, `"ca_pem":""`, "ca_name and ca_pem go together"},
+		"a PEM without name":  {`"ca_name":"notes-1-ca.pem"`, `"ca_name":""`, "ca_name and ca_pem go together"},
+		"a relative file":     {`:"/d/notes-1.0.0-1-initrd"`, `:"d/notes-1.0.0-1-initrd"`, "netboot.files"},
+		"a file with no name": {`"notes-1.0.0-1-initrd":"/d/`, `"":"/d/`, "netboot.files"},
+		"netboot not object":  {`"netboot":{`, `"netboot":["x"],"x":{`, "netboot"},
+	} {
+		in := strings.Replace(good, c.old, c.new, 1)
+		if in == good {
+			t.Fatalf("%s: the mutation does nothing", name)
+		}
+		if _, err := ParseSeed([]byte(in)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+	// No CA and no files (no registry CA, no --disk-dir): taken.
+	bare := strings.NewReplacer(`,"ca_name":"notes-1-ca.pem","ca_pem":"-----BEGIN CERTIFICATE-----\n"`, "", `,
+"files":{"notes-1.0.0-1-kernel":"/d/notes-1.0.0-1-kernel","notes-1.0.0-1-initrd":"/d/notes-1.0.0-1-initrd","notes-1.0.0-1.squashfs":"/d/notes-1.0.0-1.squashfs"}`, "").Replace(good)
+	if s, err := ParseSeed([]byte(bare)); err != nil || s.Netboot.CAName != "" || s.Netboot.Files != nil {
+		t.Errorf("a netboot without CA or files: %v %+v", err, s)
+	}
 }
 
 func TestSeedArgs(t *testing.T) {
@@ -226,12 +280,13 @@ func TestSeedArgs(t *testing.T) {
 	a := SeedArgs{Platform: "truenas", Hostname: "app", Channel: "beta", IPv6: true, HTTPSPort: 8443,
 		SSHAllow: []string{"192.0.2.0/24"}, Hosts: map[string]string{"db": "192.0.2.5"}, Interfaces: map[string]string{"edge": "static,address=192.0.2.10/24"},
 		Domains: map[string]string{"app": "app.example"}, Inputs: map[string]string{"ADMIN_EMAIL": "a@b"},
-		SSHPublicKey: "ssh-ed25519 AAAA me", Registry: "mirror.example/notes", RegistryCA: "PEM", AwaitSecrets: true, DiskDir: "/disks"}
+		SSHPublicKey: "ssh-ed25519 AAAA me", Registry: "mirror.example/notes", RegistryCA: "PEM", AwaitSecrets: true, DiskDir: "/disks",
+		Device: "/dev/sda", BaseURL: "https://boot.example.org/notes", Network: "boot"}
 	args, files, err := a.argv()
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"vm", "seed", "--json", "--platform=truenas", "--hostname=app", "--channel=beta", "--registry=mirror.example/notes", "--disk-dir=/disks", "--ipv6", "--await-secrets",
+	want := []string{"vm", "seed", "--json", "--platform=truenas", "--hostname=app", "--channel=beta", "--network=boot", "--device=/dev/sda", "--base-url=https://boot.example.org/notes", "--registry=mirror.example/notes", "--disk-dir=/disks", "--ipv6", "--await-secrets",
 		"--https-port=8443", "--ssh-allow=192.0.2.0/24", "--add-host=db=192.0.2.5", "--interface=edge=static,address=192.0.2.10/24",
 		"--domains=app=app.example", "--set", "ADMIN_EMAIL=a@b"}
 	if !slices.Equal(args, want) {
@@ -243,6 +298,7 @@ func TestSeedArgs(t *testing.T) {
 	for name, bad := range map[string]SeedArgs{
 		"a comma in ssh_allow": {SSHAllow: []string{"a,b"}},
 		"a newline":            {Hostname: "a\nb"},
+		"a base url's newline": {BaseURL: "https://boot.example.org/\nx"},
 		"a bad input key":      {Inputs: map[string]string{"A=B": "x"}},
 		"a host with =":        {Hosts: map[string]string{"a=b": "x"}},
 	} {

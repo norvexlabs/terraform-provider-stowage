@@ -3,6 +3,26 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
+## [0.11.0]
+
+For Stowage 0.53.0 or later with `metal-ipxe`.
+
+### Added
+
+- `stowage_vm_seed` seeds bare metal booted from the network: `platform = "metal-ipxe"` with
+  `device` and the new `base_url` (the https directory the machine reads its files from), and
+  `network = "boot"` (the address the network boot gave the machine, kept from then on). Its new
+  `netboot` attribute names what the root serves at `base_url` — the iPXE boot script, the
+  cloud-config, the release's kernel, initrd and root filesystem (their local paths with
+  `disk_dir`) and the registry's CA — and is null on another platform.
+
+### Changed
+
+- A destroy's check that the registry still holds a disk set for the VM's platform asks Stowage's
+  `vm seed --json --disk-only`, which reads no machine setting: a `metal` or `metal-ipxe` VM is
+  checked rather than warned about (`Whether this VM can be made again is not known`). It needs
+  Stowage 0.53.0 or later on the VM.
+
 ## [0.10.0] - 2026-11-30
 
 For Stowage 0.52.0 or later with `image_gib`.

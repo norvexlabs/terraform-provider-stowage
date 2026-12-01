@@ -355,3 +355,83 @@ func TestSeedCtlPathSizeFirewall(t *testing.T) {
 		t.Fatalf("a bad size: %q", got)
 	}
 }
+
+// On metal-ipxe the seed passes base_url and network boot, and netboot gives what the machine reads
+// at base_url: ca_name and ca_pem null without a CA, files null without disk_dir; null on another
+// platform. A new base_url replaces the seed.
+func TestSeedNetboot(t *testing.T) {
+	t.Parallel()
+	const nb = `,"netboot":{"base_url":"https://boot.example.org/notes","script_name":"app.ipxe","boot_script":"#!ipxe\nboot\n",` +
+		`"config_url":"https://boot.example.org/notes/app-user-data.yaml","user_data_name":"app-user-data.yaml","kernel_name":"notes-1.2.0-1-kernel",` +
+		`"initrd_name":"notes-1.2.0-1-initrd","rootfs_name":"notes-1.2.0-1.squashfs"%s}}`
+	for name, c := range map[string]struct {
+		extra       string
+		ca, files   bool
+		wantMissing bool
+	}{
+		"bare":             {},
+		"a CA and files":   {extra: `,"ca_name":"app-ca.pem","ca_pem":"-----BEGIN CERTIFICATE-----\nx\n","files":{"notes-1.2.0-1-kernel":"/disks/notes-1.2.0-1-kernel"}`, ca: true, files: true},
+		"another platform": {wantMissing: true},
+	} {
+		s := newSeedHarness(t, nil)
+		cfg := map[string]tftypes.Value{"platform": str("metal-ipxe"), "device": str("/dev/sda"), "network": str("boot"), "base_url": str("https://boot.example.org/notes/")}
+		if c.wantMissing {
+			cfg = nil
+		} else {
+			s.fake.set("install", reply{stdout: strings.TrimSuffix(seedJSON, "}") + fmt.Sprintf(nb, c.extra)})
+		}
+		if d := errorsOf(s.validate(s.config(cfg))); d != "" {
+			t.Fatalf("%s: validate: %s", name, d)
+		}
+		a := s.create(s.config(cfg))
+		if d := errorsOf(a.Diagnostics); d != "" {
+			t.Fatalf("%s: %s", name, d)
+		}
+		at := s.attrs(a.NewState)
+		if c.wantMissing {
+			if !at["netboot"].IsNull() || slices.ContainsFunc(s.fake.callsOf("install")[0].argv, func(a string) bool { return strings.HasPrefix(a, "--base-url") }) {
+				t.Errorf("%s: netboot %v", name, at["netboot"])
+			}
+			continue
+		}
+		argv := s.fake.callsOf("install")[0].argv
+		for _, want := range []string{"--platform=metal-ipxe", "--device=/dev/sda", "--network=boot", "--base-url=https://boot.example.org/notes/"} {
+			if !slices.Contains(argv, want) {
+				t.Errorf("%s: vm seed's argv lacks %q: %q", name, want, argv)
+			}
+		}
+		var n map[string]tftypes.Value
+		if err := at["netboot"].As(&n); err != nil || n == nil {
+			t.Fatalf("%s: netboot %v %v", name, at["netboot"], err)
+		}
+		for k, want := range map[string]string{"base_url": "https://boot.example.org/notes", "script_name": "app.ipxe", "boot_script": "#!ipxe\nboot\n",
+			"config_url": "https://boot.example.org/notes/app-user-data.yaml", "user_data_name": "app-user-data.yaml", "kernel_name": "notes-1.2.0-1-kernel",
+			"initrd_name": "notes-1.2.0-1-initrd", "rootfs_name": "notes-1.2.0-1.squashfs"} {
+			if asString(t, n[k]) != want {
+				t.Errorf("%s: netboot.%s %v", name, k, n[k])
+			}
+		}
+		if n["ca_name"].IsNull() == c.ca || n["ca_pem"].IsNull() == c.ca || n["files"].IsNull() == c.files {
+			t.Errorf("%s: ca_name %v ca_pem %v files %v", name, n["ca_name"], n["ca_pem"], n["files"])
+		}
+		if c.files {
+			var files map[string]tftypes.Value
+			_ = n["files"].As(&files)
+			if asString(t, files["notes-1.2.0-1-kernel"]) != "/disks/notes-1.2.0-1-kernel" {
+				t.Errorf("%s: files %v", name, files)
+			}
+		}
+		cfg["base_url"] = str("https://boot.example.org/other")
+		if p := s.plan(a.NewState, s.config(cfg)); len(p.RequiresReplace) == 0 {
+			t.Errorf("%s: a new base_url does not replace the seed", name)
+		}
+	}
+	s := newSeedHarness(t, nil)
+	s.fake.set("install", reply{stdout: strings.TrimSuffix(seedJSON, "}") + strings.Replace(fmt.Sprintf(nb, ""), "https://boot", "http://boot", 1)})
+	if d := errorsOf(s.create(s.config(nil)).Diagnostics); !strings.Contains(d, "netboot.base_url") {
+		t.Errorf("an http base_url: %q", d)
+	}
+	if d := errorsOf(s.validate(s.config(map[string]tftypes.Value{"network": str("pxe")}))); !strings.Contains(d, "network") {
+		t.Errorf("network pxe: %q", d)
+	}
+}

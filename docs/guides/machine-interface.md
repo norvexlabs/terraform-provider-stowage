@@ -66,6 +66,13 @@ description: |-
   an index of one entry per platform, which `stowage_vm_seed` and the Kubernetes runs read for
   the machine's own. An installer before 0.40.0 tells none of them: the values are not read back,
   `size` and `firewall` are null, and its one linux/amd64 image is taken on linux/amd64 alone.
+- **Stowage 0.53.0 or later**: `vm seed --json` on `--platform metal-ipxe` (with `--device`,
+  `--base-url` and `--network boot`) adds `netboot` (`base_url`, `script_name`, `boot_script`,
+  `config_url`, `user_data_name`, `kernel_name`, `initrd_name`, `rootfs_name`, with a CA
+  `ca_name` and `ca_pem`, with `--disk-dir` `files`) and gives no `disk_file`. A `netboot` whose
+  `base_url` is not https, with a name or `boot_script` missing, `ca_name` without `ca_pem` (or
+  the reverse), or a file not by an absolute path breaks the machine interface. An earlier
+  installer knows neither the platform nor `--base-url`, and refuses them.
 - A decrypted `secrets_wo`'s `export: true` is read at plan, as Stowage's machine interface
   defines it ("A secrets file's export mark"): with `restore` on a create, a file without it is
   refused (a new install's secrets make a plain install, which awaits no restore); on a VM an

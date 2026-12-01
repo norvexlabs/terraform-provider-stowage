@@ -60,14 +60,15 @@ registry cannot be read. Exit 3 without that object breaks the machine interface
 | Argument | | |
 |---|---|---|
 | `installer` | required | The installer by digest, as `stowage_docker_install`'s. |
-| `platform` | required | `--platform`: `truenas`, `proxmox`, `libvirt`, `vmware`, `hyperv`, `azure`, `gcp`, `aws`, `scaleway` or `metal`. |
+| `platform` | required | `--platform`: `truenas`, `proxmox`, `libvirt`, `vmware`, `hyperv`, `azure`, `gcp`, `aws`, `scaleway`, `metal` or `metal-ipxe` (bare metal booted from the network by iPXE: [below](#bare-metal-booted-from-the-network)). |
 | `hostname`, `user`, `channel` | optional | `--hostname`, `--user` (the administrator, who logs in over SSH and runs `sudo`), `--channel` (the first install's). |
 | `ssh_public_key` | optional | The administrator's public key, e.g. `file("~/.ssh/id_ed25519.pub")` (`--ssh-key`, as a file). Left out, the installer's default key of the machine running OpenTofu. |
-| `network`, `address`, `gateway`, `dns` | optional | `--network dhcp\|static`, its static address, gateway and DNS servers. |
+| `network`, `address`, `gateway`, `dns` | optional | `--network dhcp\|static\|boot`, its static address, gateway and DNS servers. `boot` (`metal-ipxe` alone, which the installer decides): the address the network boot gave the machine, kept static from then on; the installer refuses it with `address`, `gateway`, `dns` or `ipv6`. Another value is refused at plan. |
 | `ipv6`, `address6`, `gateway6` | optional | `--ipv6`, `--address6`, `--gateway6`. |
 | `tune_profile` | optional | `--tune-profile`: `default` or `network`. |
 | `ssh_allow` | optional list | `--ssh-allow`, one CIDR each (a comma or space is refused). |
-| `timezone`, `device` | optional | `--timezone`; `--device` (`metal`). |
+| `timezone`, `device` | optional | `--timezone`; `--device` (`metal`, `metal-ipxe`: the disk the OS installs on, wiped). |
+| `base_url` | optional | `--base-url` (`metal-ipxe`, where the installer requires it, and refuses it on another platform): the https URL of the directory the machine reads its files from (`netboot`); the installer refuses one that is not https, has a user, a query or a fragment, or holds a space, a quote, `$`, `;` or a backslash, and drops a trailing `/`. One line, else refused at apply. |
 | `add_hosts`, `interfaces` | optional maps | `--add-host NAME=IP`, `--interface ROLE=SPEC`. |
 | `tls` | optional | `--tls`: `acme`, `dns-cloudflare`, `internal` or `byo`. With `byo` the VM's first install waits for the certificate, its key and CA (`await_tls`), which `stowage_vm_install`'s `given_wo` gives over SSH (its `tls` section); the seed carries none. |
 | `await_secrets` | optional bool | `--await-secrets`: the VM's first install waits for a decrypted `secrets export` (a machine made again) or a new install's secrets file, which `stowage_vm_install`'s `secrets_wo` gives over SSH. With `tls = "byo"` it is refused at plan (`await_secrets with tls byo`: the first install waits for one of them). |
@@ -88,7 +89,8 @@ registry cannot be read. Exit 3 without that object breaks the machine interface
 | `disk` | Map, per platform the registry holds a disk for, of `{format, image, os_gib, image_gib, disk_gib, cloud_image}`: the disk it boots, by digest; what Kairos takes of the VM's disk (`os_gib`), the least disk a VM of it is made with (`image_gib`: an OVA's declared capacity, which the platform refuses to go under; `os_gib` for a format the platform grows; null from an installer made before Stowage 0.52.0), and the VM's disk size to create (`disk_gib`, `os_gib` plus `app_gib`, never under `image_gib`); on a cloud the release publishes to, `cloud_image`, the name `ship --disks` registered its image under there (null otherwise, and for a release booting another release's disks; the ship registered it only when it had that cloud's settings: check it exists). |
 | `meta_data` | The NoCloud `meta-data` (`instance-id`, `local-hostname`) beside `user_data`, for a hypervisor that builds its own seed ISO. |
 | `app_gib` | The app's space the release recommends. |
-| `disk_file` | With `disk_dir`: `{path, format, sha256, image_gib, disk_gib}`, the disk as a file (an absolute path; the SHA-256 of its decompressed bytes); null otherwise. |
+| `disk_file` | With `disk_dir`: `{path, format, sha256, image_gib, disk_gib}`, the disk as a file (an absolute path; the SHA-256 of its decompressed bytes); null otherwise, and on `metal-ipxe`, whose files `netboot.files` names. |
+| `netboot` | On `metal-ipxe`: `{base_url, script_name, boot_script, config_url, user_data_name, kernel_name, initrd_name, rootfs_name, ca_name, ca_pem, files}`, what the machine reads at `base_url` ([below](#bare-metal-booted-from-the-network)); `ca_name` and `ca_pem` null without the provider's `registry_ca`, `files` null without `disk_dir`. A `base_url` that is not https, a name or `boot_script` missing, `ca_name` without `ca_pem` (or the reverse), or a file not by an absolute path breaks the machine interface. Null on another platform, and from an installer made before Stowage 0.53.0. |
 | `await_tls` | The VM's first install waits for a `byo` certificate over SSH (`tls = "byo"`). |
 | `waiting` | The required secret inputs nothing gives, sorted: the VM's first install waits for them (`secret_inputs_wo`). |
 | `await_given` | The secret inputs the release's answers would hold, sorted (never a value): the first install waits for them too, given by `stowage_vm_install`'s `given_wo` (its `inputs`). |
@@ -98,5 +100,23 @@ registry cannot be read. Exit 3 without that object breaks the machine interface
 | `nics` | The NICs the VM is made with, by role (the release's `host.interfaces`, as `interfaces` gives them; `vm seed --json`'s `interfaces`): `mac`, the MAC its cloud-config names it by — `mac=` given, else, on a hypervisor with several roles, generated at random (a locally administered unicast MAC), each seed its own, which state keeps (a seed made again makes new ones); null for a release's one role given no MAC (the VM names it by its original name and pins that name to the NIC's MAC at its first boot, so a NIC added later never takes it: give it the platform's MAC, or one of the root's), and on a cloud, which gives its NICs their MACs —, `attach`, the network it attaches to (`attach=`; null: the primary's), and `primary`. Give each NIC of the VM's resource its `mac` (`nics["edge"].mac`): a NIC of another MAC is not named, and the VM's network does not come up as the release expects. Empty when the release declares no NIC: the VM's one NIC keeps the kernel's name, its MAC the platform's or the root's; null from an installer made before Stowage 0.38.0, whose seed names none, with a warning (`The seed names no NIC`: give each NIC's `mac=` in `interfaces`). |
 
 The private key is in state (in `user_data` and `host_key_private`) until it retires: encrypt
-state. A whole root per platform, the seed fed to the platform's own provider and to
+state.
+
+### Bare metal booted from the network
+
+With `platform = "metal-ipxe"` (Stowage 0.53.0 or later; `device` and `base_url` given) the
+machine boots the release's kernel, initrd and root filesystem from `base_url` over https, wipes
+`device`, installs the OS on it and reboots into it; its first boot installs the release. The seed
+writes nothing to `base_url`: the root serves, under `base_url`, each file `netboot` names —
+`boot_script` as `script_name`, `user_data` as `user_data_name` (its URL is `config_url`), the
+release's three files as `kernel_name`, `initrd_name` and `rootfs_name` (from `netboot.files` with
+`disk_dir`, else unpacked from `disk["metal-ipxe"]`, a `netboot` tar), and `ca_pem` as `ca_name`
+when given — over https with no index of the directory, with a certificate of a public CA, or
+with `registry_ca` of that CA (the boot script gives the installer that CA alone), which the
+server's iPXE must trust too (built with it, `TRUST=` and `CERT=`). The server's iPXE chains `<base_url>/<script_name>` (a hosting
+provider's iPXE script URL, or a DHCP server's boot file name), in UEFI mode with Secure Boot off.
+The served `user_data` holds the one-time host key's private key: its name and the boot script's
+carry a random token, so its URL is not one anyone can guess; remove it once the first boot is done.
+A seed is one machine's (its host name, its one-time key), `network = "boot"` included; turn a persistent network boot off, as each network
+boot installs again. Its console is the machine's own screen. A whole root per platform, the seed fed to the platform's own provider and to
 `stowage_vm_install`: the [platform guides](../guides/platforms.md).

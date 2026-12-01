@@ -106,6 +106,8 @@ func vmOp(argv []string) string {
 		return "kit-" + argv[4]
 	case len(argv) > 4 && argv[0] == "sudo" && argv[3] == "ssh-allow" && argv[4] != "--json":
 		return "ssh-allow-" + argv[4]
+	case len(argv) > 4 && argv[0] == "sudo" && argv[3] == "vm" && argv[4] == "seed":
+		return "vm-seed" // the destroy's disk-set check, no file on standard input
 	case len(argv) > 3 && argv[0] == "sudo" && contains(argv, "--dry-run"):
 		return "dry-" + argv[3]
 	case len(argv) > 3 && argv[0] == "sudo":

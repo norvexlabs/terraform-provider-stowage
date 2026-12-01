@@ -817,8 +817,7 @@ func (r *installResource) vmDiskWarning(ctx context.Context, m *installModel, di
 	if err == nil {
 		ctx, cancel := context.WithTimeout(ctx, diskLookup)
 		defer cancel()
-		f := strings.Fields(m.VM.HostKeyLine.ValueString())
-		err = v.DiskSet(ctx, m.VM.Platform.ValueString(), m.Registry.ValueString(), strings.Join(f[min(1, len(f)):], " "))
+		err = v.DiskSet(ctx, m.VM.Platform.ValueString(), m.Registry.ValueString())
 	}
 	var refused *installer.RefusedError
 	switch {
