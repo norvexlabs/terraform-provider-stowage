@@ -3,7 +3,7 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
-## [0.11.0]
+## [0.11.0] - 2026-12-02
 
 For Stowage 0.53.0 or later with `metal-ipxe`.
 
