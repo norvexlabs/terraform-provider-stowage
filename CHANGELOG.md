@@ -3,6 +3,17 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
+## [0.11.1]
+
+For Stowage 0.55.0 or later with `metal`.
+
+### Changed
+
+- `stowage_vm_seed` on `metal` with `disk_dir`: `disk_file` is the machine's own installer,
+  `<hostname>-installer.iso`, the release's installer ISO with `user_data` written into it, the
+  machine's one medium; no seed ISO is built beside it any more. Docs only: the provider passes
+  what Stowage writes.
+
 ## [0.11.0] - 2026-12-02
 
 For Stowage 0.53.0 or later with `metal-ipxe`.
