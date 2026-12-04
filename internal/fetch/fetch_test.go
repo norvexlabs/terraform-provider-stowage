@@ -8,6 +8,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
@@ -152,9 +153,13 @@ type signer struct {
 	pem []byte
 }
 
-func newSigner(t *testing.T) *signer {
+func newSigner(t *testing.T) *signer { t.Helper(); return newSignerOn(t, elliptic.P256()) }
+
+// newSignerOn is a signer of a key on curve c, which signs with the hash cosign takes for it
+// (SHA-384 for P-384, as an imported P-384 key signs).
+func newSignerOn(t *testing.T, c elliptic.Curve) *signer {
 	t.Helper()
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	k, err := ecdsa.GenerateKey(c, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,8 +179,14 @@ func (s *signer) signAs(t *testing.T, d name.Digest, predicate string, annotated
 		"predicateType": predicate,
 	})
 	const pt = "application/vnd.in-toto+json"
-	sum := sha256.Sum256([]byte(fmt.Sprintf("DSSEv1 %d %s %d %s", len(pt), pt, len(stmt), stmt)))
-	sig, err := ecdsa.SignASN1(rand.Reader, s.key, sum[:])
+	pae := []byte(fmt.Sprintf("DSSEv1 %d %s %d %s", len(pt), pt, len(stmt), stmt))
+	sum := sha256.Sum256(pae)
+	digest := sum[:]
+	if s.key.Curve == elliptic.P384() {
+		s384 := sha512.Sum384(pae)
+		digest = s384[:]
+	}
+	sig, err := ecdsa.SignASN1(rand.Reader, s.key, digest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,6 +301,27 @@ func TestGetRefusesWhatIsNoInstaller(t *testing.T) {
 		if left, _ := os.ReadDir(dir); len(left) != 0 {
 			t.Errorf("%s: left %v", n, left)
 		}
+	}
+}
+
+// A P-384 key's signature (SHA-384, as cosign signs with an imported P-384 key) is taken, beside
+// a P-256 key during a rotation.
+func TestGetTakesAP384KeysSignature(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	old, next := newSigner(t), newSignerOn(t, elliptic.P384())
+	bin := payload("exe", map[string]string{"keys/old.pub": string(old.pem), "keys/next.pub": string(next.pem), "release.json": "{}"})
+	ref, images := e.pushIndex(t, map[string][]byte{"linux/amd64": bin})
+	dir := t.TempDir()
+	o := Options{Platform: "linux/amd64", Dir: dir, Trust: []Trust{{Name: "the provider's public_keys", Keys: map[string][]byte{"old": old.pem, "next": next.pem}}}}
+	next.sign(t, images["linux/amd64"], SignPredicate)
+	if _, err := Get(context.Background(), ref, o); err != nil {
+		t.Fatalf("signed by the P-384 key: %v", err)
+	}
+	clean(t, dir)
+	o.Trust[0].Keys = map[string][]byte{"old": old.pem}
+	if _, err := Get(context.Background(), ref, o); !errors.Is(err, ErrUnsigned) {
+		t.Fatalf("the P-384 key untrusted: %v", err)
 	}
 }
 
