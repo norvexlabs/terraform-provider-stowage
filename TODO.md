@@ -41,6 +41,21 @@ finished item is deleted, not ticked.
      reports it, ed25519 the default; a VM reporting none keeps the ed25519 pin, said.
    - **Test:** a VM pinned to P-384 is re-read after a reboot; one on ed25519 is unchanged; an
      older VM with no `public_key_p384` keeps ed25519.
+7. **`ctl_path` on the machine that plans.** `stowage_vm_seed.ctl_path` (the local `<short>-stow`)
+   is unknown in the plan that creates the seed, known from state after. A root running `vm kit
+   take` needs that binary on the operator's machine; another operator's machine planning is
+   unverified (the recorded path rewritten, or the first machine's cache still named).
+   - **How:** guarantee, documented, that a refresh fetches the installer into this machine's
+     cache and sets `ctl_path` to it, `-refresh=false` included; or a data source evaluated at
+     every plan.
+   - **Test:** a state written on one machine (another cache dir), planned on a second: `ctl_path`
+     names the second's cache and the binary is there.
+
+8. **`stowage_version` on `stowage_vm_seed`**: Stowage 0.57.0 adds `stowage_version` to `vm seed
+   --json` (the Stowage that built the OS the seed's VM runs once installed). Expose it as a
+   computed attribute so a root gates a verb by version (`ssh_allow` needs an OS built by 0.50.0
+   or later) instead of an operator-set input. An older Stowage's seed has none: null, said in the
+   docs. **Test:** a seed carrying it sets the attribute; one without leaves it null.
 
 ## Should
 
