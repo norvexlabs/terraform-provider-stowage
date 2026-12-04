@@ -4,12 +4,18 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
+
+	"github.com/norvexlabs/terraform-provider-stowage/internal/fetch"
 )
 
 const seedJSON = `{"format":1,"platform":"truenas","user_data":"#cloud-config\nssh_keys: …\n","known_hosts_line":"vm-seed-host-key ssh-ed25519 ` + edKey + `",
@@ -309,6 +315,30 @@ func TestSeedNICs(t *testing.T) {
 	}
 }
 
+// stowage_version is the seed's, when it gives one (Stowage 0.57.0 or later); null from a seed
+// that gives none.
+func TestSeedStowageVersion(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ json, want string }{
+		"given":      {strings.Replace(seedJSON, `"await_secrets":true}`, `"await_secrets":true,"stowage_version":"0.57.0"}`, 1), "0.57.0"},
+		"an old one": {seedJSON, ""},
+	} {
+		s := newSeedHarness(t, nil)
+		if c.want != "" && c.json == seedJSON {
+			t.Fatalf("%s: the mutation does nothing", name)
+		}
+		s.fake.set("install", reply{stdout: c.json})
+		a := s.create(s.config(nil))
+		if d := errorsOf(a.Diagnostics); d != "" {
+			t.Fatalf("%s: %s", name, d)
+		}
+		v := s.attrs(a.NewState)["stowage_version"]
+		if c.want == "" && !v.IsNull() || c.want != "" && (v.IsNull() || asString(t, v) != c.want) {
+			t.Errorf("%s: stowage_version %v", name, v)
+		}
+	}
+}
+
 // The seed keeps its installer for this machine (ctl_path, outside the run's directory), the size
 // and firewall its release takes; a refresh writes ctl_path again when it is gone.
 func TestSeedCtlPathSizeFirewall(t *testing.T) {
@@ -433,5 +463,245 @@ func TestSeedNetboot(t *testing.T) {
 	}
 	if d := errorsOf(s.validate(s.config(map[string]tftypes.Value{"network": str("pxe")}))); !strings.Contains(d, "network") {
 		t.Errorf("network pxe: %q", d)
+	}
+}
+
+// otherMachine is the provider on another machine than the seed's harness: its cache in cache, the
+// installer read from the registry by get, its image's signature checked by verify (nativeSource).
+func (s *seedHarness) otherMachine(cache string, config map[string]tftypes.Value,
+	get func(context.Context, string, fetch.Options) (*fetch.Installer, error), verify func(context.Context, string, fetch.Options) error) tfprotov6.ProviderServer {
+	s.t.Helper()
+	srv, err := providerserver.NewProtocol6WithError(newIn("test", s.fake.factory, time.Millisecond, s.t.TempDir(), cache, nativeSource{get: get, verify: verify})())()
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	cfg := s.dv(s.ptyp, fill(s.ptyp, config))
+	resp, err := srv.ConfigureProvider(context.Background(), &tfprotov6.ConfigureProviderRequest{Config: &cfg})
+	if err != nil || len(resp.Diagnostics) > 0 {
+		s.t.Fatalf("configure: %v %s", err, diagText(resp.Diagnostics))
+	}
+	return srv
+}
+
+// ctlOn reads, plans (without a refresh: prior is the state as recorded) and applies stowage_vm_seed
+// on srv.
+type ctlOn struct {
+	s   *seedHarness
+	srv tfprotov6.ProviderServer
+}
+
+func (c ctlOn) read(state *tfprotov6.DynamicValue) *tfprotov6.ReadResourceResponse {
+	r, err := c.srv.ReadResource(context.Background(), &tfprotov6.ReadResourceRequest{TypeName: "stowage_vm_seed", CurrentState: state})
+	if err != nil {
+		c.s.t.Fatal(err)
+	}
+	return r
+}
+
+func (c ctlOn) plan(prior *tfprotov6.DynamicValue, config tftypes.Value, proposed *tfprotov6.DynamicValue) *tfprotov6.PlanResourceChangeResponse {
+	cfg := c.s.dv(c.s.styp, config)
+	p, err := c.srv.PlanResourceChange(context.Background(), &tfprotov6.PlanResourceChangeRequest{
+		TypeName: "stowage_vm_seed", PriorState: prior, ProposedNewState: proposed, Config: &cfg})
+	if err != nil {
+		c.s.t.Fatal(err)
+	}
+	return p
+}
+
+func (c ctlOn) apply(prior, planned *tfprotov6.DynamicValue, config tftypes.Value) *tfprotov6.ApplyResourceChangeResponse {
+	cfg := c.s.dv(c.s.styp, config)
+	a, err := c.srv.ApplyResourceChange(context.Background(), &tfprotov6.ApplyResourceChangeRequest{
+		TypeName: "stowage_vm_seed", PriorState: prior, PlannedState: planned, Config: &cfg})
+	if err != nil {
+		c.s.t.Fatal(err)
+	}
+	return a
+}
+
+// ctl_path names the program of the machine that plans: a state recorded on another machine (its
+// cache elsewhere, its program there or not) is rewritten to this machine's cache, the program
+// fetched into it and checked against the trust, by a refresh and by a plan without one
+// (-refresh=false), whose in-place update records it; on the machine whose program state names,
+// nothing is read and nothing changes; a replacement fetches nothing; a fetch that fails keeps the
+// path recorded, said.
+func TestSeedCtlPathOnTheMachineThatPlans(t *testing.T) {
+	t.Parallel()
+	key := publicKeyPEM(t)
+	s := newSeedHarness(t, map[string]tftypes.Value{"public_keys": strList(key)})
+	s.fake.keys = map[string]map[string][]byte{image: {"release.pub": []byte(key)}}
+	config := s.config(nil)
+	a := s.create(config)
+	if d := errorsOf(a.Diagnostics); d != "" {
+		t.Fatal(d)
+	}
+	first := asString(t, s.attrs(a.NewState)["ctl_path"])
+	// The first machine's program is there, as on a file system both machines see.
+	writeTestFile(t, first, "exe")
+
+	var gets, verifies int
+	var getErr error
+	get := func(_ context.Context, ref string, o fetch.Options) (*fetch.Installer, error) {
+		gets++
+		if getErr != nil {
+			return nil, getErr
+		}
+		f, err := os.CreateTemp(o.Dir, ".x-*")
+		if err != nil {
+			return nil, err
+		}
+		_, _ = f.Write(withPayload("exe", [2]string{"keys/release.pub", key}))
+		_ = f.Close()
+		return &fetch.Installer{Short: "notes", Path: f.Name(), Image: "registry.example.com/notes/notes-installer@sha256:" + strings.Repeat("e", 64), Keys: map[string][]byte{"release.pub": []byte(key)}}, nil
+	}
+	verify := func(context.Context, string, fetch.Options) error { verifies++; return nil }
+	cache := t.TempDir()
+	b := ctlOn{s, s.otherMachine(cache, map[string]tftypes.Value{"public_keys": strList(key)}, get, verify)}
+	second := filepath.Join(cache, strings.TrimPrefix(digest, "sha256:"), strings.ReplaceAll(Platform, "/", "-"), "notes-stow")
+	there := func(what string, state *tfprotov6.DynamicValue) {
+		t.Helper()
+		if got := asString(t, s.attrs(state)["ctl_path"]); got != second {
+			t.Fatalf("%s: ctl_path %q, not the second machine's %q", what, got, second)
+		}
+		if b, err := os.ReadFile(second); err != nil || !strings.HasPrefix(string(b), "exe") {
+			t.Fatalf("%s: the program is not there: %v", what, err)
+		}
+	}
+
+	// A refresh on the second machine: fetched into its cache, under the trust.
+	r := b.read(a.NewState)
+	if d := errorsOf(r.Diagnostics) + warningsOf(r.Diagnostics); d != "" || gets != 1 {
+		t.Fatalf("read: %s, %d reads", d, gets)
+	}
+	there("refresh", r.NewState)
+	// Then, on the machine it names: nothing read, nothing changed, by a refresh or a plan.
+	r2 := b.read(r.NewState)
+	p := b.plan(r.NewState, config, r.NewState)
+	if gets != 1 || verifies != 0 || errorsOf(r2.Diagnostics)+warningsOf(r2.Diagnostics) != "" || !s.same(r2.NewState, r.NewState) || errorsOf(p.Diagnostics) != "" {
+		t.Fatalf("this machine's own: %d reads, %d checks, %s %s", gets, verifies, diagText(r2.Diagnostics), diagText(p.Diagnostics))
+	}
+	if !s.same(p.PlannedState, r.NewState) {
+		t.Fatalf("this machine's own plans a change: %v", s.attrs(p.PlannedState)["ctl_path"])
+	}
+
+	// Without a refresh: the plan names this machine's program (kept: checked again against the
+	// trust, not read), and its apply records it.
+	p = b.plan(a.NewState, config, a.NewState)
+	if d := errorsOf(p.Diagnostics); d != "" || gets != 1 || verifies != 1 {
+		t.Fatalf("plan: %s, %d reads, %d checks", d, gets, verifies)
+	}
+	there("plan", p.PlannedState)
+	if err := os.Remove(second); err != nil { // gone between the plan and its apply: fetched again
+		t.Fatal(err)
+	}
+	ap := b.apply(a.NewState, p.PlannedState, config)
+	if d := errorsOf(ap.Diagnostics) + warningsOf(ap.Diagnostics); d != "" || gets != 2 {
+		t.Fatalf("apply: %s, %d reads", d, gets)
+	}
+	there("apply", ap.NewState)
+	// That plan applied on a third machine: its path recorded as planned, a warning naming this
+	// machine's.
+	third := t.TempDir()
+	if err := os.Remove(second); err != nil {
+		t.Fatal(err)
+	}
+	ap = ctlOn{s, s.otherMachine(third, map[string]tftypes.Value{"public_keys": strList(key)}, get, verify)}.apply(a.NewState, p.PlannedState, config)
+	if w := warningsOf(ap.Diagnostics); !strings.Contains(w, "this machine's cache keeps it at \""+third+"/") || errorsOf(ap.Diagnostics) != "" ||
+		asString(t, s.attrs(ap.NewState)["ctl_path"]) != second {
+		t.Fatalf("another machine's plan: %s", diagText(ap.Diagnostics))
+	}
+
+	// A replacement plans a new seed: nothing read here.
+	gets, verifies = 0, 0
+	replaced := s.config(map[string]tftypes.Value{"hostname": str("app2")})
+	proposed := s.dv(s.styp, replaced)
+	p = b.plan(a.NewState, replaced, &proposed)
+	if len(p.RequiresReplace) == 0 || gets != 0 || verifies != 0 {
+		t.Fatalf("a replacement: %v, %d reads, %d checks", p.RequiresReplace, gets, verifies)
+	}
+
+	// A fetch that fails keeps the recorded path, said.
+	cache2 := t.TempDir()
+	getErr = fmt.Errorf("dial tcp: registry.example.com: no route to host")
+	c := ctlOn{s, s.otherMachine(cache2, map[string]tftypes.Value{"public_keys": strList(key)}, get, verify)}
+	r = c.read(a.NewState)
+	// first is there (a file system both see): the warning does not say it is gone.
+	if w := warningsOf(r.Diagnostics); !strings.Contains(w, "no route to host") || !strings.Contains(w, "ctl_path is not this machine's kept installer: ") ||
+		!strings.Contains(w, "is not the one this machine's cache keeps for it") ||
+		errorsOf(r.Diagnostics) != "" || asString(t, s.attrs(r.NewState)["ctl_path"]) != first {
+		t.Fatalf("a failed fetch: %s, ctl_path %v", diagText(r.Diagnostics), s.attrs(r.NewState)["ctl_path"])
+	}
+	p = c.plan(a.NewState, config, a.NewState)
+	if w := warningsOf(p.Diagnostics); !strings.Contains(w, "no route to host") || !s.same(p.PlannedState, a.NewState) {
+		t.Fatalf("a failed fetch's plan: %s", diagText(p.Diagnostics))
+	}
+	// This machine's own path, its program failing its checksum, not fetched again: said so.
+	writeTestFile(t, second, "tampered")
+	r = b.read(ap.NewState)
+	if w := warningsOf(r.Diagnostics); !strings.Contains(w, "fails its check in this machine's cache") || asString(t, s.attrs(r.NewState)["ctl_path"]) != second {
+		t.Fatalf("a tampered program: %s", diagText(r.Diagnostics))
+	}
+}
+
+// same is whether two stowage_vm_seed values are equal.
+func (s *seedHarness) same(a, b *tfprotov6.DynamicValue) bool {
+	va, err := a.Unmarshal(s.styp)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	vb, err := b.Unmarshal(s.styp)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return va.Equal(vb)
+}
+
+// A machine without a cache keeps the ctl_path state names when its program is there, or none,
+// and says it when it is gone; a machine with one fills a ctl_path a machine without one left null.
+func TestSeedCtlPathWithoutACache(t *testing.T) {
+	t.Parallel()
+	s := newSeedHarness(t, nil)
+	config := s.config(nil)
+	a := s.create(config)
+	if d := errorsOf(a.Diagnostics); d != "" {
+		t.Fatal(d)
+	}
+	gets := 0
+	get := func(_ context.Context, ref string, o fetch.Options) (*fetch.Installer, error) {
+		gets++
+		f, err := os.CreateTemp(o.Dir, ".x-*")
+		if err != nil {
+			return nil, err
+		}
+		_, _ = f.Write(withPayload("exe"))
+		_ = f.Close()
+		return &fetch.Installer{Short: "notes", Path: f.Name(), Image: "registry.example.com/notes/notes-installer@sha256:" + strings.Repeat("e", 64)}, nil
+	}
+	none := ctlOn{s, s.otherMachine("", nil, get, nil)}
+	r := none.read(a.NewState)
+	if w := warningsOf(r.Diagnostics); !strings.Contains(w, "this machine has no cache directory") || !strings.Contains(w, ") is not on this machine") || gets != 0 || !s.same(r.NewState, a.NewState) {
+		t.Fatalf("gone, no cache: %s, %d reads", diagText(r.Diagnostics), gets)
+	}
+	writeTestFile(t, asString(t, s.attrs(a.NewState)["ctl_path"]), "exe")
+	r = none.read(a.NewState)
+	if d := diagText(r.Diagnostics); d != "" || gets != 0 || !s.same(r.NewState, a.NewState) {
+		t.Fatalf("there, no cache: %s, %d reads", d, gets)
+	}
+	// A state with no ctl_path (made on a machine without a cache).
+	v, err := a.NewState.Unmarshal(s.styp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var at map[string]tftypes.Value
+	_ = v.As(&at)
+	at["ctl_path"] = tftypes.NewValue(tftypes.String, nil)
+	nullCtl := s.dv(s.styp, tftypes.NewValue(s.styp, at))
+	r = none.read(&nullCtl)
+	if d := diagText(r.Diagnostics); d != "" || gets != 0 || !s.same(r.NewState, &nullCtl) {
+		t.Fatalf("null, no cache: %s, %d reads", d, gets)
+	}
+	cache := t.TempDir()
+	r = ctlOn{s, s.otherMachine(cache, nil, get, nil)}.read(&nullCtl)
+	if got := s.attrs(r.NewState)["ctl_path"]; diagText(r.Diagnostics) != "" || gets != 1 || !strings.HasPrefix(asString(t, got), cache+"/") {
+		t.Fatalf("null, a cache: %s, %d reads, ctl_path %v", diagText(r.Diagnostics), gets, got)
 	}
 }

@@ -62,6 +62,9 @@ type InstallerSource interface {
 	// Keys are the public keys w.Ref's release carries, read from its payload, unchecked: the
 	// installed release's, by the digest its install records.
 	Keys(ctx context.Context, d *Data, w Want) (map[string][]byte, error)
+	// Kept is the program this machine's cache keeps for ref (a Program's Kept), checked against
+	// its checksum alone, reading no registry; false when the cache keeps none.
+	Kept(d *Data, ref string) (string, bool)
 }
 
 // nativeSource reads the installer image from its registry (get: fetch.Get, check: fetch.Check,
@@ -200,6 +203,26 @@ func (n nativeSource) Keys(ctx context.Context, d *Data, w Want) (map[string][]b
 	return keys, nil
 }
 
+// Kept implements InstallerSource.
+func (n nativeSource) Kept(d *Data, ref string) (string, bool) {
+	entry := cacheEntry(d, ref)
+	if entry == "" {
+		return "", false
+	}
+	p, _, _, ok := cachedProgram(entry)
+	return p, ok
+}
+
+// cacheEntry is the directory this machine's cache keeps ref's program in, for this machine's
+// platform; "" without a cache or a reference by digest.
+func cacheEntry(d *Data, ref string) string {
+	_, digest, ok := strings.Cut(ref, "@sha256:")
+	if d == nil || d.CacheDir == "" || !ok || digest == "" || strings.ContainsAny(digest, `/\.`) {
+		return ""
+	}
+	return filepath.Join(d.CacheDir, digest, strings.ReplaceAll(Platform, "/", "-"))
+}
+
 func (n nativeSource) getFn() func(context.Context, string, fetch.Options) (*fetch.Installer, error) {
 	if n.get == nil {
 		return fetch.Get
@@ -244,7 +267,7 @@ func cachedProgram(entry string) (path, image string, keys map[string][]byte, ok
 }
 
 // keepProgram moves got's file into the cache's entry as `<short>-stow` (0700), beside its
-// checksum and its image, then removes the entries but the cacheKeep last used; its path, or
+// checksum and its image, then prunes the cache's other entries (prune); its path, or
 // false when the cache could not be written (got's file is then where it was).
 func keepProgram(cache, digest, entry string, got *fetch.Installer) (string, bool) {
 	sum, err := fileChecksum(got.Path)

@@ -3,6 +3,28 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
+## [0.12.0]
+
+### Added
+
+- `stowage_vm_seed`'s new `stowage_version`: the Stowage release that built the OS the seed's VM
+  runs once installed, so a root gates what needs an OS of a given Stowage (`ssh_allow` needs
+  0.50.0 or later) on it rather than on a setting of its own. Given by Stowage 0.57.0 or later;
+  null from an older installer.
+
+### Changed
+
+- `stowage_vm_seed`'s `ctl_path` names the installer of the machine that plans, at every plan:
+  state written on another machine (its cache elsewhere, its program there or not) is rewritten to
+  this machine's cache, the installer fetched into it and checked as a create checks it, by a
+  refresh and by a plan without one (`-refresh=false`, an in-place update of the seed). The
+  machine whose installer state names reads nothing.
+- `ctl_path`'s docs say it is never a trigger (`triggers_replace`, `replace_triggered_by`): a plan
+  on another machine changes it; trigger on `installer`.
+- The provider's installer cache keeps, beside the eight installers last used, every one used within
+  the hour: a root using more than eight no longer fetches one again in the same run, nor removes
+  the path its plan named.
+
 ## [0.11.1] - 2026-12-02
 
 For Stowage 0.55.0 or later with `metal`.

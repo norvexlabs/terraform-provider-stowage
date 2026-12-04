@@ -222,6 +222,18 @@ func TestParseSeed(t *testing.T) {
 	if s.Netboot != nil {
 		t.Errorf("netboot from a seed without one: %+v", s.Netboot)
 	}
+	// stowage_version: read when given (Stowage 0.57.0 or later), "" from an older seed, refused
+	// as another type.
+	if s.StowageVersion != "" {
+		t.Errorf("stowage_version from a seed without one: %q", s.StowageVersion)
+	}
+	with := strings.Replace(good, `"await_secrets":true}`, `"await_secrets":true,"stowage_version":"0.57.0"}`, 1)
+	if v, err := ParseSeed([]byte(with)); err != nil || v.StowageVersion != "0.57.0" {
+		t.Errorf("stowage_version: %+v %v", v, err)
+	}
+	if _, err := ParseSeed([]byte(strings.Replace(with, `"0.57.0"`, `57`, 1))); err == nil || !strings.Contains(err.Error(), "stowage_version") {
+		t.Errorf("a stowage_version of another type: %v", err)
+	}
 }
 
 // A netbooted machine's seed: its netboot block, each of its refusals.

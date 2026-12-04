@@ -740,8 +740,13 @@ func touch(dir string) {
 	_ = os.Chtimes(dir, now, now)
 }
 
-// prune removes the cache's entries (one directory per index digest) but keep and the
-// cacheKeep-1 others last used.
+// cacheRecent is how long an entry used stays kept, whatever cacheKeep says: a run (a refresh, a
+// plan, an apply) using more installers than cacheKeep keeps each it touched, so that it never
+// fetches again one it has just fetched, nor removes a path its plan named.
+const cacheRecent = time.Hour
+
+// prune removes the cache's entries (one directory per index digest) but keep, the cacheKeep-1
+// others last used, and any used within cacheRecent (an entry dated ahead of the clock is not).
 func prune(dir, keep string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -758,12 +763,17 @@ func prune(dir, keep string) {
 		}
 	}
 	slices.SortFunc(all, func(a, b used) int { return b.at.Compare(a.at) })
-	for _, u := range all[min(len(all), cacheKeep-1):] {
+	now := time.Now()
+	kept := []used{{name: keep}}
+	for i, u := range all {
+		if age := now.Sub(u.at); i < cacheKeep-1 || (age >= 0 && age < cacheRecent) {
+			kept = append(kept, u)
+			continue
+		}
 		_ = os.RemoveAll(filepath.Join(dir, u.name))
 	}
 	// The part files fetches cut off left in the entries kept (each platform's directory).
-	now := time.Now()
-	for _, u := range append(all[:min(len(all), cacheKeep-1)], used{name: keep}) {
+	for _, u := range kept {
 		plats, _ := os.ReadDir(filepath.Join(dir, u.name))
 		for _, p := range plats {
 			if p.IsDir() {

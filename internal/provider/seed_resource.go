@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	pathpkg "path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 
 	"github.com/norvexlabs/terraform-provider-stowage/internal/installer"
 )
@@ -101,6 +103,7 @@ type seedModel struct {
 	Size           types.Object   `tfsdk:"size"`
 	Firewall       types.Object   `tfsdk:"firewall"`
 	AwaitGiven     types.List     `tfsdk:"await_given"`
+	StowageVersion types.String   `tfsdk:"stowage_version"`
 	Timeouts       timeouts.Value `tfsdk:"timeouts"`
 }
 
@@ -230,7 +233,8 @@ func (r *seedResource) Schema(ctx context.Context, _ resource.SchemaRequest, res
 			"await_given": schema.ListAttribute{Computed: true, ElementType: types.StringType,
 				MarkdownDescription: "The secret inputs the release's answers would hold, sorted (never a value), which the first install waits for too: `stowage_vm_install`'s `given_wo` gives them over SSH. Empty when none.",
 				PlanModifiers:       []planmodifier.List{listplanmodifier.UseStateForUnknown()}},
-			"ctl_path": out("The installer for the machine running OpenTofu, `<short_name>-stow` with the release's payload, kept in the provider's cache (the user's cache directory's `terraform-provider-stowage/installers/<index digest>/<os>-<arch>/`): the program a root's steps run (`vm truenas import-image|seed|stop`, `vm host-key`, `vm kit …`). A refresh fetches it again when it is gone (a cache cleared, another machine), at the same path when this machine's cache is the one it names.", false),
+			"stowage_version": out("The Stowage release that built the OS the seed's VM runs once installed (`vm seed --json`'s `stowage_version`, the release manifest's): a root gates on it what needs an OS of a given Stowage (`stowage_vm_install`'s `ssh_allow` needs 0.50.0 or later). The first install's OS: an upgrade of the VM installs the OS of its new release. Null from an installer made before Stowage 0.57.0, which does not give it, and on a seed this provider made before 0.12.0 (a seed is generated once: nothing reads it again).", false),
+			"ctl_path":        out("The installer for the machine running OpenTofu, `<short_name>-stow` with the release's payload, kept in the provider's cache (the user's cache directory's `terraform-provider-stowage/installers/<index digest>/<os>-<arch>/`): the program a root's steps run (`vm truenas import-image|seed|stop`, `vm host-key`, `vm kit …`). Every plan names this machine's, `-refresh=false` included: a program gone, or state naming another machine's cache, is fetched into this machine's cache (checked against the provider's `public_keys`), written by a refresh, planned as an in-place update without one.", false),
 			"size": schema.ObjectAttribute{Computed: true, AttributeTypes: sizeType,
 				MarkdownDescription: "The VM's size the release takes: `cpus`, `memory_mib` and `app_gib` (the app's space, which each disk's `disk_gib` adds to `os_gib`), each `{min, recommended}`. A root refuses a VM under `min` and warns under `recommended`. Null from an installer made before Stowage 0.40.0.",
 				PlanModifiers:       []planmodifier.Object{objectplanmodifier.UseStateForUnknown()}},
@@ -397,6 +401,10 @@ func (r *seedResource) Create(ctx context.Context, req resource.CreateRequest, r
 	resp.Diagnostics.Append(d3...)
 	m.AwaitGiven = given
 	m.Size, m.Firewall = seedSize(seed.Size), seedFirewall(ctx, seed.Firewall, &resp.Diagnostics)
+	m.StowageVersion = types.StringNull()
+	if seed.StowageVersion != "" {
+		m.StowageVersion = types.StringValue(seed.StowageVersion)
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
 
@@ -498,51 +506,127 @@ func (r *seedResource) seedArgs(ctx context.Context, m *seedModel, diags *diag.D
 	}
 }
 
-// Read keeps state — a seed is generated once, and nothing remote holds it — but ctl_path: a
-// program gone from the cache is fetched again, at the path state names when it is this
-// machine's cache's (a root's destroy-time step runs the path it recorded), else where this
-// machine's cache keeps it.
+// Read keeps state — a seed is generated once, and nothing remote holds it — but ctl_path, which
+// names this machine's program (localCtl).
 func (r *seedResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var m seedModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &m)...)
-	if resp.Diagnostics.HasError() || !known(m.CtlPath) || r.data == nil {
+	if resp.Diagnostics.HasError() {
 		return
 	}
-	if fi, err := os.Stat(m.CtlPath.ValueString()); err == nil && fi.Mode().IsRegular() {
-		return
+	if ctl := r.localCtl(ctx, &m, &resp.Diagnostics); !ctl.Equal(m.CtlPath) {
+		m.CtlPath = ctl
+		resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
+	}
+}
+
+// localCtl is the ctl_path of m on this machine: the one m names when it is the program this
+// machine's cache keeps for m's installer (its checksum checked, no registry read); else that
+// program fetched into this machine's cache as a create fetches it (checked against the trust) —
+// m naming another machine's cache, a program gone, or none. m's own, with a warning, when it
+// cannot be fetched or kept; m's own, silently, when the provider is not configured, and on a
+// machine without a cache when m names a program that is there or none.
+func (r *seedResource) localCtl(ctx context.Context, m *seedModel, diags *diag.Diagnostics) types.String {
+	recorded := m.CtlPath
+	if r.data == nil || !known(m.Installer) {
+		return recorded
+	}
+	ref := m.Installer.ValueString()
+	src := r.data.source()
+	if p, ok := src.Kept(r.data, ref); ok && known(recorded) && p == recorded.ValueString() {
+		return recorded
+	}
+	gone := func(why string) types.String {
+		title, what := "ctl_path is not on this machine", "is not on this machine"
+		switch {
+		case !known(recorded):
+			what = "is not kept"
+		case regularFile(recorded.ValueString()) && filepath.Dir(recorded.ValueString()) == cacheEntry(r.data, ref):
+			title, what = "ctl_path is not this machine's kept installer", "fails its check in this machine's cache"
+		case regularFile(recorded.ValueString()):
+			title, what = "ctl_path is not this machine's kept installer", "is not the one this machine's cache keeps for it"
+		}
+		diags.AddWarning(title,
+			fmt.Sprintf("The installer for this seed (ctl_path %s) %s, and could not be fetched into this machine's cache: %s. A root's steps running it fail until it is there.", recorded.String(), what, why))
+		return recorded
+	}
+	if r.data.CacheDir == "" {
+		if !known(recorded) || regularFile(recorded.ValueString()) {
+			return recorded
+		}
+		return gone("this machine has no cache directory")
 	}
 	ctx, cancel := context.WithTimeout(ctx, seedTimeout)
 	defer cancel()
 	work, err := r.data.runDir("stowage-seed-")
 	if err != nil {
-		resp.Diagnostics.AddWarning("ctl_path is gone", "The installer kept for this seed is gone, and could not be fetched again: "+err.Error())
-		return
+		return gone(err.Error())
 	}
 	defer os.RemoveAll(work)
-	ref := m.Installer.ValueString()
-	prog, err := r.data.source().Program(ctx, r.data, Want{Ref: ref, Configured: []string{ref}}, work)
-	if err != nil || prog.Kept == "" {
-		why := "this machine has no cache directory"
-		if err != nil {
-			why = err.Error()
-		}
-		resp.Diagnostics.AddWarning("ctl_path is gone",
-			fmt.Sprintf("The installer kept for this seed (%s) is gone, and could not be fetched again: %s. A root's steps running it fail until it is there.", m.CtlPath.ValueString(), why))
-		return
+	prog, err := src.Program(ctx, r.data, Want{Ref: ref, Configured: []string{ref}}, work)
+	switch {
+	case err != nil:
+		return gone(err.Error())
+	case prog.Kept == "":
+		return gone("this machine's cache could not keep it")
 	}
-	m.CtlPath = types.StringValue(prog.Kept)
-	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
+	return types.StringValue(prog.Kept)
+}
+
+// regularFile is whether p is a regular file on this machine.
+func regularFile(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.Mode().IsRegular()
 }
 
 // ModifyPlan warns, at a create's plan, that without the provider's public_keys the installer is
-// trusted by its digest alone.
-func (r *seedResource) ModifyPlan(_ context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	if req.State.Raw.IsNull() && !req.Plan.Raw.IsNull() {
+// trusted by its digest alone. At a plan keeping the seed, it plans ctl_path as this machine's
+// (localCtl), so that a plan without a refresh (-refresh=false) names this machine's program too:
+// an in-place update, which Update records. A destroy, or a replacement for a changed argument,
+// fetches nothing.
+func (r *seedResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() {
+		return
+	}
+	if req.State.Raw.IsNull() {
 		digestTrustWarning(r.data, &resp.Diagnostics)
+		return
+	}
+	if changesAnArgument(req.State.Raw, req.Plan.Raw, &resp.Diagnostics) {
+		return
+	}
+	var state, plan seedModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() || plan.CtlPath.IsUnknown() {
+		return
+	}
+	if ctl := r.localCtl(ctx, &state, &resp.Diagnostics); !ctl.Equal(plan.CtlPath) {
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("ctl_path"), ctl)...)
 	}
 }
 
-// Update is reached only by a change of timeouts: every argument replaces the seed.
+// changesAnArgument is whether plan changes an argument of the seed, state's — a replacement, as
+// every argument replaces it — rather than timeouts alone: its computed attributes are state's
+// (UseStateForUnknown) in a plan keeping it.
+func changesAnArgument(state, plan tftypes.Value, diags *diag.Diagnostics) bool {
+	diffs, err := state.Diff(plan)
+	if err != nil {
+		diags.AddError("Comparing the plan with state", err.Error())
+		return true
+	}
+	for _, d := range diffs {
+		if steps := d.Path.Steps(); len(steps) > 0 && steps[0] != tftypes.AttributeName("timeouts") {
+			return true
+		}
+	}
+	return false
+}
+
+// Update is reached by a change of timeouts, and of ctl_path a plan names on this machine
+// (ModifyPlan): every argument replaces the seed. The planned ctl_path is recorded; a program
+// gone since the plan is fetched again, at that path when this machine's cache is the one it
+// names.
 func (r *seedResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan, state seedModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -551,6 +635,15 @@ func (r *seedResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 	state.Timeouts = plan.Timeouts
+	if !plan.CtlPath.Equal(state.CtlPath) {
+		state.CtlPath = plan.CtlPath
+		if known(plan.CtlPath) && !regularFile(plan.CtlPath.ValueString()) {
+			if ctl := r.localCtl(ctx, &plan, &resp.Diagnostics); !ctl.Equal(plan.CtlPath) {
+				resp.Diagnostics.AddWarning("ctl_path is not on this machine",
+					fmt.Sprintf("The installer the plan named (ctl_path %s) is gone, and this machine's cache keeps it at %s: run tofu apply on this machine again, which records that path.", plan.CtlPath.String(), ctl.String()))
+			}
+		}
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 

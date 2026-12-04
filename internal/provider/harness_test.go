@@ -298,6 +298,17 @@ func (f *fake) Check(_ context.Context, d *Data, w Want) error {
 	return nil
 }
 
+// Kept is the fake's kept program: the one in programs, when a file is there.
+func (f *fake) Kept(_ *Data, ref string) (string, bool) {
+	name, _, _ := installer.ParseInstaller(ref)
+	if f.programs == "" || name == "" {
+		return "", false
+	}
+	p := filepath.Join(f.programs, name+"-stow")
+	fi, err := os.Stat(p)
+	return p, err == nil && fi.Mode().IsRegular()
+}
+
 // Keys is the fake's keys of a reference, the read recorded.
 func (f *fake) Keys(_ context.Context, _ *Data, w Want) (map[string][]byte, error) {
 	f.mu.Lock()

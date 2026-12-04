@@ -54,6 +54,9 @@ type Seed struct {
 	// Firewall is what a platform's firewall in front of the VM lets through (Stowage 0.40.0 or
 	// later; nil before).
 	Firewall *SeedFirewall `json:"firewall"`
+	// StowageVersion is the Stowage release that built the OS the VM runs once installed (the
+	// release manifest's stowage_version), opaque: Stowage 0.57.0 or later; "" before.
+	StowageVersion string `json:"stowage_version"`
 }
 
 // SeedSize is the VM's size the release takes: its CPUs, its memory in MiB and the app's space in

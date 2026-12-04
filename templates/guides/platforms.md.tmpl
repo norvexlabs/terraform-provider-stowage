@@ -77,8 +77,8 @@ its devices are deleted — goes through Stowage's documented stopgap steps, run
 with the release's installer for this machine, `stowage_vm_seed`'s `ctl_path`: `vm truenas
 import-image` (the disk into a fresh zvol, by its digest; a zvol holding it already is left as it
 is), `vm truenas seed` (the seed ISO, named by its digest) and, at destroy, `vm truenas stop` (the
-VM stopped before its devices go: the path recorded at create runs, so the step first checks the
-installer is on this machine — the provider's cache keeps the last eight installers used, and a
+VM stopped before its devices go: the path its last apply recorded runs, so the step first checks the
+installer is on this machine — the provider's cache keeps the last eight installers used (and every one used within the hour), and a
 destroy's refresh of `stowage_vm_seed` fetches it again — and otherwise fails naming `tofu apply
 -refresh-only`, from another machine `tofu apply`). They read `TRUENAS_ENDPOINT` and `TRUENAS_API_KEY` as the
 provider does: no credential enters the state. A new disk image (a new seed) replaces the zvol,

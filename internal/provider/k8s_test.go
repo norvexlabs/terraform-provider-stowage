@@ -1162,8 +1162,8 @@ func TestK8sSettleCanceled(t *testing.T) {
 	}
 }
 
-// A kept program whose checksum does not match is read again; the cache keeps the last used
-// cacheKeep entries.
+// A kept program whose checksum does not match is read again; the cache keeps every entry used
+// within cacheRecent (one run's), and the last used cacheKeep of the older ones.
 func TestK8sScriptCacheChecksAndEvicts(t *testing.T) {
 	t.Parallel()
 	g := &countingGet{}
@@ -1192,10 +1192,58 @@ func TestK8sScriptCacheChecksAndEvicts(t *testing.T) {
 	for i := 0; i < cacheKeep+2; i++ {
 		fetchOne(fmt.Sprintf("registry.example.com/notes/notes-installer@sha256:%064x", i))
 	}
-	entries, _ := os.ReadDir(cache)
-	entries = slices.DeleteFunc(entries, func(e os.DirEntry) bool { return e.Name() == "runs" })
-	if len(entries) != cacheKeep {
-		t.Fatalf("%d entries kept, want %d", len(entries), cacheKeep)
+	entries := func() []os.DirEntry {
+		es, _ := os.ReadDir(cache)
+		return slices.DeleteFunc(es, func(e os.DirEntry) bool { return e.Name() == "runs" })
+	}
+	if n := len(entries()); n != cacheKeep+3 {
+		t.Fatalf("%d entries kept, want %d: an entry used within cacheRecent was removed", n, cacheKeep+3)
+	}
+	// Older than cacheRecent, each by its own age (prune orders them): the next fetch keeps its own
+	// and the cacheKeep-1 last used.
+	var want []string
+	for i, e := range entries() {
+		at := time.Now().Add(-cacheRecent - time.Duration(i+1)*time.Minute)
+		if err := os.Chtimes(filepath.Join(cache, e.Name()), at, at); err != nil {
+			t.Fatal(err)
+		}
+		if i < cacheKeep-1 {
+			want = append(want, e.Name())
+		}
+	}
+	fetchOne(fmt.Sprintf("registry.example.com/notes/notes-installer@sha256:%064x", cacheKeep+2))
+	want = append(want, fmt.Sprintf("%064x", cacheKeep+2))
+	var got []string
+	for _, e := range entries() {
+		got = append(got, e.Name())
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("entries kept %v, want the last used %v", got, want)
+	}
+}
+
+// An entry dated ahead of the clock (a clock stepped back, a cache copied) is not one used within
+// cacheRecent: prune keeps cacheKeep of them.
+func TestPruneFutureEntries(t *testing.T) {
+	t.Parallel()
+	cache := t.TempDir()
+	ahead := time.Now().Add(24 * time.Hour)
+	for i := 0; i <= cacheKeep+1; i++ {
+		dir := filepath.Join(cache, fmt.Sprintf("%064x", i))
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if i > 0 {
+			if err := os.Chtimes(dir, ahead, ahead); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	prune(cache, fmt.Sprintf("%064x", 0))
+	if es, _ := os.ReadDir(cache); len(es) != cacheKeep {
+		t.Fatalf("%d entries kept, want %d", len(es), cacheKeep)
 	}
 }
 
