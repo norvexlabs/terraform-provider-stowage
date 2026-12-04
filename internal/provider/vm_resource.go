@@ -75,6 +75,15 @@ func vmAttributes() map[string]schema.Attribute {
 			"Changing the sources from an address the old ones refuse cannot reach the VM: add the new address beside the old, apply, then take the old out (the VM guide). Needs an OS built by Stowage " + installer.SSHAllowMinStowage + " or later (`<short>-stow ssh-allow`).",
 		Validators: []validator.Set{setvalidator.SizeAtLeast(1), setvalidator.ValueStringsAre(maskedCIDR{})},
 	}
+	vm["power"] = schema.StringAttribute{
+		Optional: true,
+		MarkdownDescription: "Whether the VM is meant to run: `on` (left out) or `off`, the value the root gives the VM's own power resource. " +
+			"While state holds `off`, nothing reaches the VM: a refresh keeps state as it is (a stopped VM answers no SSH), and an apply records the change without running anything on it. " +
+			"A change of `power` goes alone: a plan that also changes what the VM applies (the release, `inputs`, `tls`, `domains`, `ports`, `acme_ca`, `acme_ca_root`, `interfaces`, `ssh_allow`, `backup`, `backup_rclone_config_wo_version`, `secret_rotations`, a `secret_inputs_wo_version` or `registry_login_wo_version`) is refused, and so is any such change while the VM is off; anything else (`deletion_protection`, `allow_rollback`, `plan_dry_run`, `timeouts`, `platform`, the connection, and `ssh_allow`, `backup` or a key of `secret_rotations` taken out) may change with it. " +
+			"Powering off is refused while a step an earlier apply could not finish is pending (NICs to attach, SSH's sources, the backup settings, a restore): apply again while the VM runs first. " +
+			"A create, and an imported state's first apply, refuse `off`: they read the VM (a create's plan where it is not known yet passes, and its apply refuses `off`). An update's plan where it is not known yet may power off: it is refused beside such a change and while a step is pending; its apply, power then off, runs nothing on the VM; an imported state's first plan leaves it to the apply's. A destroy's plan while `off` does not ask the VM whether it can be made again, with a warning. Powering on runs nothing on the VM either: the next refresh reads it once it answers.",
+		Validators: []validator.String{stringvalidator.OneOf("on", "off")},
+	}
 	vm["seed_boot_id"] = schema.StringAttribute{
 		Computed:            true,
 		MarkdownDescription: "Set only when the one-time key's retirement after the install failed: the boot the install finished in, during which the VM still serves that key (its next boot retires it). While it is set, a connection accepts `known_hosts_line` too. Null once a later boot is seen.",
@@ -436,6 +445,10 @@ func (r *installResource) vmFill(m *installModel, state *installModel) {
 func (r *installResource) createVM(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var m installModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
+	if !resp.Diagnostics.HasError() && powerOff(m.VM) {
+		refuseOffCreate(&resp.Diagnostics) // known now: the plan's may not have been
+		return
+	}
 	timeout, diags := m.Timeouts.Create(ctx, createTimeout)
 	resp.Diagnostics.Append(diags...)
 	var secretsWO types.Map
@@ -1257,6 +1270,9 @@ func eventRelease(e installer.Event) string {
 }
 
 func (r *installResource) readVM(ctx context.Context, m *installModel, resp *resource.ReadResponse) {
+	if powerOff(m.VM) {
+		return // powered off: state as it is, which the response already holds
+	}
 	if m.VM.KnownHostsLine.IsNull() && !known(m.VM.HostKeyLine) {
 		return // an imported state: the configuration gives the connection, at the first apply
 	}

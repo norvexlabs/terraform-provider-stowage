@@ -3,6 +3,15 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
+## [0.13.0]
+
+### Added
+
+- `stowage_vm_install`'s `power` (`on` or `off`): the root gives it the VM's power, and while it
+  is `off` nothing reaches the VM — a refresh keeps state as it is, an apply records the change
+  without running anything — so a stopped VM can be planned, powered on included. A power change
+  goes alone, a change the VM would apply is refused while it is off, and a create refuses `off`.
+
 ## [0.12.0] - 2026-12-04
 
 ### Added

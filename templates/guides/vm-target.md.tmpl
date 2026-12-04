@@ -89,7 +89,7 @@ argument.
      nothing is pending. A reboot the health gate found unhealthy is not a failed attach: the
      NICs are recorded attached, nothing pending, and the verdict is a warning (`The VM came back
      unhealthy from attaching its NICs`); no apply attaches them again.
-- **Read**: with `ssh_allow` set, `sudo -n <short>-stow ssh-allow --json` too ([SSH's sources](#sshs-sources)). `status --json --values` (the values read back: a login the VM no longer holds — `pull_login` false — takes `registry_login_wo_version` out of state, and in the `acme` and `dns-cloudflare` modes `acme_ca` and `acme_ca_root`, its digest, are read, so the next plan gives what changed again); one that finds no `<short>-stow` on the VM (a release that renamed its installer) names the route to take the install over, as an update's read does: the VM's own key in `known_hosts_line` (state's `host_key_line`; with `seed_boot_id` set, reboot the VM first, which retires its one-time key; else the key checked on its console), then `tofu state rm` and `tofu import` under the new name. It counts as missing when the run fails (any exit but ssh's 255: shells give a missing command 127, tcsh 1) and the VM's shell does not find `<short>-stow` either (`sh -c 'command -v <short>-stow'`, whatever the shell's language): a program the installer runs missing is not it. A check that itself fails is said (`could not be checked`). The first boot's wait stops at once on it too. No release installed and no first install running or failed removes
+- **Read**: nothing while state holds `power = "off"` ([Powered off](#powered-off)). Else, with `ssh_allow` set, `sudo -n <short>-stow ssh-allow --json` too ([SSH's sources](#sshs-sources)). `status --json --values` (the values read back: a login the VM no longer holds — `pull_login` false — takes `registry_login_wo_version` out of state, and in the `acme` and `dns-cloudflare` modes `acme_ca` and `acme_ca_root`, its digest, are read, so the next plan gives what changed again); one that finds no `<short>-stow` on the VM (a release that renamed its installer) names the route to take the install over, as an update's read does: the VM's own key in `known_hosts_line` (state's `host_key_line`; with `seed_boot_id` set, reboot the VM first, which retires its one-time key; else the key checked on its console), then `tofu state rm` and `tofu import` under the new name. It counts as missing when the run fails (any exit but ssh's 255: shells give a missing command 127, tcsh 1) and the VM's shell does not find `<short>-stow` either (`sh -c 'command -v <short>-stow'`, whatever the shell's language): a program the installer runs missing is not it. A check that itself fails is said (`could not be checked`). The first boot's wait stops at once on it too. No release installed and no first install running or failed removes
   the resource from state (the next apply installs again). The release the VM runs replaces
   `version` in state, so a VM whose health gate fell back shows its real release and the next
   plan proposes the upgrade again; `inputs` are dropped as on Docker. An imported state (no
@@ -293,7 +293,43 @@ argument.
   the VM`, or the refusal with a `version` change), or none (`The VM names every interface
   given`), and the warning on addressing. A rollback of an imported install (`version` set to `previous.version`) is refused (`a
   rollback of an imported install`: apply first with the version it runs).
-- **Delete**: refused while `deletion_protection`; else the resource is forgotten, and nothing changes on the VM. The destroy's plan, before it is approved, asks — with `platform` and the VM's own key known — the VM's installer whether the registry still holds a disk set a VM of its release boots there: `sudo -n <short>-stow vm seed --json --disk-only --platform P [--registry <state's registry>]` (reading no machine setting, so `metal`'s and `metal-ipxe`'s are answered too; Stowage 0.53.0 or later; the output, the disk set, discarded; two minutes at most, its SSH connection bounded to 10 seconds: `ConnectTimeout=10`). A VM that does not answer within them (stopped, gone) is not checked, a plan warning saying so (`Whether this VM can be made again was not checked`), a refusal is a warning naming its reason (`No disk set to make this VM again`: until the release publishes one, a VM destroyed is not made again), a failure another (`Whether this VM can be made again is not known`); none stops the destroy, whose apply forgets the install, asking nothing, and the VM's own resource's destroy follows.
+- **Delete**: refused while `deletion_protection`; else the resource is forgotten, and nothing changes on the VM. The destroy's plan, before it is approved, asks — with `platform` and the VM's own key known — the VM's installer whether the registry still holds a disk set a VM of its release boots there: `sudo -n <short>-stow vm seed --json --disk-only --platform P [--registry <state's registry>]` (reading no machine setting, so `metal`'s and `metal-ipxe`'s are answered too; Stowage 0.53.0 or later; the output, the disk set, discarded; two minutes at most, its SSH connection bounded to 10 seconds: `ConnectTimeout=10`). A VM powered off (`power = "off"` in state) is not asked; one that does not answer within them (stopped, gone) is not checked either, a plan warning saying so (`Whether this VM can be made again was not checked`), a refusal is a warning naming its reason (`No disk set to make this VM again`: until the release publishes one, a VM destroyed is not made again), a failure another (`Whether this VM can be made again is not known`); none stops the destroy, whose apply forgets the install, asking nothing, and the VM's own resource's destroy follows.
+
+## Powered off
+
+`power` is the value the root gives the VM's own power resource (`on`, the default, or `off`), so
+that a stopped VM, which answers no SSH, can still be planned:
+
+- **Powering off**: the plan changes `power` and nothing the VM applies; its apply records it and
+  runs nothing (the root's power resource stops the VM): no backup step, no secret rotation, no
+  SSH's sources. Refused (`A power change goes alone`) beside a change of the release, `inputs`,
+  `tls`, `domains`, `ports`, `acme_ca`, `acme_ca_root`, `interfaces`, `ssh_allow`, `backup`,
+  `backup_rclone_config_wo_version`, `secret_rotations`, `secret_inputs_wo_version` or
+  `registry_login_wo_version`, naming it: apply that first while the VM runs. Refused too (`A step is pending on the VM`) while a step
+  an earlier apply could not finish waits for the next one (NICs to attach, SSH's sources, the
+  backup settings or a restore): apply again while the VM runs first.
+- **While off**: a refresh keeps state as it is, reaching nothing; a plan reaches nothing either
+  (no `plan_dry_run`). A change the VM would apply is refused (`The VM is powered off`, naming
+  it); anything else may change — `deletion_protection`, `allow_rollback`, `plan_dry_run`,
+  `timeouts`, `platform`, the connection, and `ssh_allow`, `backup` or a key of
+  `secret_rotations` taken out (nothing runs on the VM for them) — and its apply runs nothing.
+- **Powering on**: alone too (`A power change goes alone`, naming the other changes); its apply
+  records it and runs nothing, the root's power resource starting the VM. The next refresh reads
+  the VM, and fails as any refresh of a VM that does not answer while it boots: plan again once it
+  answers.
+- `power` not known until the apply (a root's own value) may be `off`: a plan changing what the VM
+  applies beside it is refused (`power is not known until the apply`), and so is one while a step
+  is pending (`A step is pending on the VM`, `may be off`); alone, it passes. Its apply, power
+  then `off`, runs nothing on the VM; `on`, with nothing changed, it is applied as any update (it
+  may read the release's rotate ways). An imported state's first plan leaves it to the plan OpenTofu
+  makes at apply, power known.
+- **Destroy while off**: the destroy's plan does not ask the stopped VM whether its release can be
+  made again; a warning says so (`Whether this VM can be made again was not checked`, naming
+  `power = "off"`).
+- A create, and an imported state's first apply, refuse `off` (`The install is made on a running
+  VM`, `An imported install's first apply reads the VM`): both read the VM. A create's plan where
+  `power` is not known yet (a root that boots a box made again while off, for its install) passes,
+  and its apply refuses `off`, saving no state.
 
 ## SSH's sources
 

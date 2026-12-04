@@ -293,7 +293,12 @@ func (r *installResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 		// release can be made again is said here, before the destroy is approved.
 		var state installModel
 		resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-		if !resp.Diagnostics.HasError() && state.VM != nil {
+		switch {
+		case resp.Diagnostics.HasError() || state.VM == nil:
+		case powerOff(state.VM):
+			resp.Diagnostics.AddWarning("Whether this VM can be made again was not checked",
+				"State holds power = \"off\": the plan does not reach the stopped VM, so it did not ask whether the registry still holds a disk set to make a VM of its release again.")
+		default:
 			r.vmDiskWarning(ctx, &state, &resp.Diagnostics)
 		}
 		return
@@ -308,6 +313,8 @@ func (r *installResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 			r.planPullLogin(&plan, nil, &resp.Diagnostics)
 			if plan.VM == nil {
 				digestTrustWarning(r.data, &resp.Diagnostics) // the VM's installer is its seed's
+			} else if powerOff(plan.VM) {
+				refuseOffCreate(&resp.Diagnostics) // known off; an unknown power is checked by the apply (createVM)
 			}
 		}
 		return // a create
@@ -379,6 +386,11 @@ func (r *installResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 	// (heldMismatch).
 	if r.data != nil && r.data.RegistryKnown && known(state.Registry) {
 		firstInstallOnly(&resp.Diagnostics, path.Root("registry"), "the provider's registry", state.Registry.ValueString(), r.data.Registry)
+	}
+	// A VM that is or was off, or whose power changes, is reached neither by this plan nor its
+	// apply: no dry run, nothing planned unknown.
+	if plan.VM != nil && state.VM != nil && planPower(ctx, resp.Private, &plan, &state, backupDue, &resp.Diagnostics) {
+		return
 	}
 	// Last: a plan another check refuses never reaches the target.
 	r.planDryRun(ctx, req, &plan, &state, &resp.Diagnostics)
@@ -1152,6 +1164,9 @@ func (r *installResource) Update(ctx context.Context, req resource.UpdateRequest
 	}
 	// What the install records now is the next refresh's baseline, whatever the rotations do.
 	r.keepRecorded(ctx, resp.Private, &resp.Diagnostics)
+	if plan.VM != nil && state.VM != nil && (powerOff(plan.VM) || powerOff(state.VM)) {
+		return // nothing reaches a VM that is or was off: no backup step, rotation or SSH sources (planPower)
+	}
 	if r.updateBackup(ctx, req.Private, resp, &plan, &state); resp.Diagnostics.HasError() {
 		return
 	}
