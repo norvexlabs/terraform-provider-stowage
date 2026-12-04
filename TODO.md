@@ -28,6 +28,19 @@ finished item is deleted, not ticked.
 5. **A NIC added after the seed, proven on TrueNAS**: `extra_nics` → `truenas_vm_power` restart →
    `interfaces` (`network attach`, the reboot followed), needs a release naming a secondary role
    (`host.interfaces`); the acceptance project declares none.
+6. **An optional P-384 pin of the VM's host key, beside ed25519.**
+   - Stowage adds a P-384 host key to the VM (`/etc/ssh/ssh_host_ecdsa384_key`) beside its
+     ed25519 one, which stays: the one-time seed key stays ed25519, and `host-key --json` keeps
+     `public_key` (ed25519) and adds `public_key_p384`, `known_hosts_line_p384` and
+     `fingerprint_p384` (Stowage 0.56.0). Nothing the provider does today changes or
+     is refused, so neither side has to ship first; an older VM reports no `public_key_p384`.
+   - Today `HostKey` and `RetireHostKey` (`internal/installer/vm.go:665-677`, `:770`) read the
+     ed25519 key alone; the `known_hosts` parser already takes `ecdsa-sha2-nistp384`
+     (`internal/target/ssh.go:50-52`).
+   - **How:** an opt-in attribute (a CNSA-only operator's) that pins `public_key_p384` once the VM
+     reports it, ed25519 the default; a VM reporting none keeps the ed25519 pin, said.
+   - **Test:** a VM pinned to P-384 is re-read after a reboot; one on ed25519 is unchanged; an
+     older VM with no `public_key_p384` keeps ed25519.
 
 ## Should
 
