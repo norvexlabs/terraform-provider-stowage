@@ -81,7 +81,7 @@ acc-libvirt: build acc-image ## examples/guides/libvirt-vm against libvirtd and 
 examples-test: build ## tofu validate and tofu test (command = plan, mocked providers) of every example root (test/examples.sh); prints PASS
 	bash test/examples.sh
 
-stack-sync:       ## README's stack block, docs/img/stack.svg and the machine objects the tests read, compared with a Stowage checkout (STOWAGE_DIR, default ../stowage); prints PASS
+stack-sync:       ## the machine objects the tests read, compared with a Stowage checkout (STOWAGE_DIR, default ../stowage); prints PASS
 	sh test/stack-sync.sh
 
 hooks-test:       ## the hooks' branches (test/hooks.sh), on this machine; make check runs it too

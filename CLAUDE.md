@@ -48,7 +48,7 @@ make fmt       # gofmt -w
 make shell     # interactive toolchain container
 make hooks     # commit identity + .githooks
 make hooks-test  # the hooks' test (test/hooks.sh) on this machine; make check runs it too
-make stack-sync  # README's stack block, docs/img/stack.svg and the machine objects the tests read, against a Stowage checkout (STOWAGE_DIR, default ../stowage)
+make stack-sync  # the machine objects the tests read, against a Stowage checkout (STOWAGE_DIR, default ../stowage)
 make release-check # goreleaser check + a snapshot release (zips, manifest, checksums; unsigned) in dist/, in Docker
 ```
 
@@ -100,8 +100,7 @@ Commit straight to `main`. A docs-only commit (Markdown, no code or example) run
 self-review against the code it describes is enough. Every other commit clears, in order:
 
 1. **`make check`** green, then **`make build`**, then **`make stack-sync`** (it needs a Stowage
-   checkout, so CI does not run it): the stack block and its picture are the same in the four
-   projects' READMEs, and the machine objects `internal/installer`'s tests read are Stowage's own
+   checkout, so CI does not run it): the machine objects `internal/installer`'s tests read are Stowage's own
    files of them (`internal/install/testdata/machine`), copied as they are — a change on Stowage's
    side is copied here, and a field it breaks is fixed here, in the same slice.
 2. **Docs in sync**: README.md names everything the diff makes visible to a user (attributes,
