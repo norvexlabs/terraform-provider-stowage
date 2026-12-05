@@ -468,6 +468,14 @@ func (r *installResource) createVM(ctx context.Context, req resource.CreateReque
 		resp.Diagnostics.AddError("Cannot reach the VM", err.Error())
 		return
 	}
+	// A key ssh cannot use without asking for its passphrase fails every login of the wait below,
+	// which would run out its whole timeout: known now, refused before it.
+	if kc, ok := v.Runner.(keyChecker); ok {
+		if err := kc.CheckKey(ctx); err != nil {
+			resp.Diagnostics.AddAttributeError(path.Root("vm").AtName("private_key_file"), "ssh cannot use private_key_file", err.Error()+".\n\nNothing ran on the VM: apply again once the key is usable.")
+			return
+		}
+	}
 	desc, err := r.firstBoot(ctx, v)
 	missing, probe := missingCtl(ctx, v, err)
 	if missing {
@@ -882,6 +890,11 @@ type unhealthyAttach struct{ detail string }
 func (e *unhealthyAttach) Error() string {
 	return "the VM came back unhealthy from the reboot that names its NICs: " + e.detail +
 		" The NICs are attached, and state records them: no apply attaches them again; fix what the health gate found"
+}
+
+// keyChecker is a Runner that can tell, before any login, a private key it cannot use (target.SSH).
+type keyChecker interface {
+	CheckKey(ctx context.Context) error
 }
 
 // firstBoot waits until the VM answers over SSH (ssh failing while it boots) and its boot unit has

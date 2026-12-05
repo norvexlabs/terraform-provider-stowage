@@ -113,7 +113,7 @@ func sshAttributes(hostDesc string) map[string]schema.Attribute {
 		},
 		"private_key_file": schema.StringAttribute{
 			Optional:            true,
-			MarkdownDescription: "Path of the SSH private key on the machine running OpenTofu; left out, ssh's agent and default keys.",
+			MarkdownDescription: "Path of the SSH private key on the machine running OpenTofu; left out, ssh's agent and default keys. A key that needs a passphrase logs in only through an ssh agent holding it: ssh runs asking nothing (`BatchMode=yes`).",
 		},
 		"known_hosts_line": schema.StringAttribute{
 			Optional:            true,

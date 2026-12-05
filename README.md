@@ -143,7 +143,7 @@ plain install). What runs where:
 |---|---|---|---|
 | runs on | the host, over SSH (or this machine) | this machine, against the cluster | the VM, over SSH |
 | installer | checked here ([trust](docs/guides/trust.md)), then fetched there by digest (`docker run --rm <installer>`) | read here from the registry, this machine's entry, checked ([trust](docs/guides/trust.md)), run natively | the VM's OS bundle's `<short>-stow`, whose `upgrade --version` checks a release itself |
-| create | `sh <name>.sh --no-input --json` | `k8s install --json` | its first boot, then `sudo -n <short>-stow install --json` |
+| create | `sh <name>.sh --no-input --json` | `k8s install --json` | a `private_key_file` with a passphrase checked against the ssh agent (`ssh -G` here: refused, `ssh cannot use private_key_file`, when nothing could log in), its first boot, then `sudo -n <short>-stow install --json` |
 | read | `<short>-stow status --json` | `k8s status --json` | `<short>-stow status --json` |
 | inputs | the running release's re-run | `k8s upgrade --given` | `install` (re-run) |
 | release | `upgrade` / `rollback` | `k8s upgrade` / `k8s rollback` | `upgrade --version V`, its reboot followed / `rollback` |

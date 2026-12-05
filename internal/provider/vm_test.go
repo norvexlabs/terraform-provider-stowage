@@ -46,6 +46,8 @@ type vmFake struct {
 	// entry: a boot whose unit has not taken the install to the OS's release yet.
 	unjudged *reply
 	judged   bool
+	// keyErr is what CheckKey says of the connection's private key.
+	keyErr error
 	// connErr, when set, refuses a connection it returns an error for.
 	connErr func(Connection) error
 }
@@ -70,6 +72,12 @@ const hang = "<hang>"
 type vmConn struct {
 	f *vmFake
 	c Connection
+}
+
+func (r vmConn) CheckKey(context.Context) error {
+	r.f.mu.Lock()
+	defer r.f.mu.Unlock()
+	return r.f.keyErr
 }
 
 func vmOp(argv []string) string {
@@ -489,7 +497,8 @@ func TestVMCreateRefused(t *testing.T) {
 		setup func(*vmFake)
 		cfg   func(*harness) tftypes.Value
 		want  string
-		ran   string // an op that must not have run
+		ran   string                 // an op that must not have run
+		at    *tftypes.AttributePath // the error's attribute, when it names one
 	}{
 		"the installer refuses": {
 			setup: func(f *vmFake) {
@@ -526,6 +535,18 @@ func TestVMCreateRefused(t *testing.T) {
 			},
 			cfg: timeout, want: "answers from its recovery system", ran: "install",
 		},
+		"a key ssh cannot use": {
+			setup: func(f *vmFake) {
+				f.keyErr = &target.KeyError{KeyFile: "/k/id", Reason: "there is no ssh agent: SSH_AUTH_SOCK is not set", Fix: "ssh-add /k/id"}
+			},
+			want: "ssh-add /k/id", ran: "describe", at: tftypes.NewAttributePath().WithAttributeName("private_key_file"), // stowage_vm_install's own
+		},
+		"a refused login": {
+			setup: func(f *vmFake) {
+				f.set("describe", reply{exit: 255, stderr: "ops@192.0.2.7: Permission denied (publickey)."})
+			},
+			cfg: timeout, want: "logs in only through an ssh agent", ran: "boot",
+		},
 		"never answering": {
 			setup: func(f *vmFake) { f.set("describe", reply{exit: 255, stderr: "No route to host"}) },
 			cfg:   timeout, want: "No route to host", ran: "boot",
@@ -547,6 +568,12 @@ func TestVMCreateRefused(t *testing.T) {
 			}
 			if slices.Contains(f.ops(), c.ran) {
 				t.Errorf("%s ran: %q", c.ran, f.ops())
+			}
+			if c.at != nil && !slices.ContainsFunc(a.Diagnostics, func(d *tfprotov6.Diagnostic) bool { return c.at.Equal(d.Attribute) }) {
+				for _, d := range a.Diagnostics {
+					t.Logf("%s %s: %v", d.Severity, d.Summary, d.Attribute)
+				}
+				t.Errorf("no error on %s", c.at)
 			}
 			if h.attrs(a.NewState) != nil {
 				t.Error("a failed create left state")

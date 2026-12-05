@@ -16,6 +16,28 @@ into a private (0700) temporary directory removed afterwards, as on Docker; noth
 argument.
 
 - **Create** (every step under `known_hosts_line`, the one-time key):
+  0. Before anything runs, a `private_key_file` that needs a passphrase is checked, as no login
+     could use it and the first boot's wait would run out its timeout. ssh's configuration for
+     the host is read (`ssh -G -o 'IdentityFile="<file>"' -o IdentitiesOnly=yes -p <port> -l
+     <user> -- <host>`, on this machine); when it offers nothing else (no other `IdentityFile` or
+     `CertificateFile`, no `PKCS11Provider`, no `UseKeychain yes`, Apple's ssh reading the
+     passphrase from the keychain; GSSAPI and host-based logins do not count, as the VM's sshd
+     takes public keys alone), the create is refused with an error on
+     `private_key_file`, `ssh cannot use private_key_file`, when the agent ssh would use
+     (`IdentityAgent`, else `SSH_AUTH_SOCK`) is none, cannot be reached, or holds neither the key
+     (its public half read from `<file>.pub`, else from the file) nor the certificate in
+     `<file>-cert.pub`; and when no public half is found at all (an encrypted PEM key without
+     `<file>.pub`), as ssh then cannot match an agent's copy. A `~/` in the file or in
+     `IdentityAgent` is the user's home as ssh reads it (the passwd entry's, not `$HOME`). The
+     error names the fix, quoted for a shell: `ssh-add <file>` in the environment OpenTofu runs
+     in; `SSH_AUTH_SOCK=<socket> ssh-add <file>` for the agent `IdentityAgent` names; an agent
+     started first when there is none (`eval "$(ssh-agent)"`, and `export NAME="$SSH_AUTH_SOCK"`
+     when `IdentityAgent $NAME` names it); `ssh-agent -a <socket>` when nothing answers at the
+     socket; `ssh-add -X` too when the agent lists no key (it may be locked); `IdentityAgent
+     none` taken out of the host's configuration; or a key without a passphrase. Anything it
+     cannot tell goes on, and ssh says what it meets: a file it cannot read or parse, a path
+     holding `"`, an `IdentityAgent` with ssh's `%` tokens or a variable inside a path, `ssh -G`
+     or the agent's list failing, and Windows, whose agent is a named pipe.
   1. The first boot, as `vm create` waits for it, tried again every 10 seconds within the create
      timeout (`the VM's first boot had not settled … when the timeout ran out`, with the last
      error, and with `platform` where its boot shows: `The VM's boot shows on …`): `describe --json` (ssh failing, exit 255, while the VM boots; no `<short>-stow` on the
@@ -96,7 +118,7 @@ argument.
   `known_hosts_line` yet) is not read.
   A read ssh fails (exit 255) is an error and the install stays in state, as on Docker, with the
   same summaries (`ssh's login to the VM <host> was refused`: a fix of `user` or
-  `private_key_file` saved by `tofu apply -refresh=false`; `The VM <host> serves another host
+  `private_key_file` saved by `tofu apply -refresh=false`, and a key that needs a passphrase used only through an ssh agent holding it, `ssh-add <file>`; `The VM <host> serves another host
   key`; `Cannot reach the VM <host> to read the install`) and common ways on. Another host key
   depends on the key a read accepts: while state has no `host_key_line`, state's
   `known_hosts_line` alone, the new key given there and saved by `tofu apply -refresh=false`;

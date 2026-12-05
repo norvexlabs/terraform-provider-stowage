@@ -3,6 +3,15 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
+## [0.14.0]
+
+### Fixed
+
+- `stowage_vm_install`'s create refuses at once a `private_key_file` that needs a passphrase when
+  no ssh agent the host would use holds the key, naming `ssh-add`, rather than waiting out the
+  first boot's whole timeout; a refused login, at apply or at a read, names the passphrase and the
+  agent among its ways on.
+
 ## [0.13.0] - 2026-12-05
 
 ### Added

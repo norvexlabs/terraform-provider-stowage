@@ -340,8 +340,8 @@ func TestReadFollowsTheTarget(t *testing.T) {
 	// no connection (a program's EACCES is not a refused login).
 	login, key, none := "ssh's login to the Docker host app.example was refused", "The Docker host app.example serves another host key", "Cannot reach the Docker host app.example"
 	for stderr, c := range map[string]struct{ want, not []string }{
-		"ops@app.example: Permission denied (publickey).": {[]string{login, "user or private_key_file", "tofu apply -refresh=false"}, []string{key, none, "known_hosts_line"}},
-		"Host key verification failed.":                   {[]string{key, "known_hosts_line", "tofu apply -refresh=false"}, []string{login, none, "user"}},
+		"ops@app.example: Permission denied (publickey).": {[]string{login, "user or private_key_file", "tofu apply -refresh=false", "ssh-add"}, []string{key, none, "known_hosts_line"}},
+		"Host key verification failed.":                   {[]string{key, "known_hosts_line", "tofu apply -refresh=false"}, []string{login, none, "user", "ssh-add"}},
 		"Load key \"/keys/ops\": Permission denied\nops@app.example: Permission denied (publickey,password).": {[]string{login, "Load key"}, []string{key, none}},
 		"Received disconnect from 192.0.2.5 port 22:2: Too many authentication failures":                      {[]string{login}, []string{key, none}},
 		"Received disconnect from 192.0.2.5 port 22:14: No supported authentication methods available":        {[]string{login}, []string{key, none}},
