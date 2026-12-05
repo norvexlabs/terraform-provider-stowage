@@ -25,6 +25,8 @@ follow [SemVer](https://semver.org/).
   between are no update and repeat the warning, and a refresh notices a rollback onto such an OS.
   A root passes `ssh_allow` whatever the release.
 - `private_key_file`'s docs say a leading `~/` is the home directory (ssh expands it).
+- `inputs`' docs say a key the release declares no input for is refused by the installer, at the
+  apply's run or at plan with `plan_dry_run`; the provider checks a key's form alone.
 
 ### Fixed
 

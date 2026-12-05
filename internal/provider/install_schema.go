@@ -146,7 +146,7 @@ func installSchema(ctx context.Context) schema.Schema {
 			"inputs": schema.MapAttribute{
 				Optional:            true,
 				ElementType:         types.StringType,
-				MarkdownDescription: "Non-secret inputs, given as `--set KEY=VALUE` (on the target's command line, and in state). An input the installer's `describe` marks secret is refused here: give it in `secret_inputs_wo`.",
+				MarkdownDescription: "Non-secret inputs, given as `--set KEY=VALUE` (on the target's command line, and in state). An input the installer's `describe` marks secret is refused here: give it in `secret_inputs_wo`. A key the release declares no input for is refused by the installer (`no input of this install is named KEY`; on Kubernetes `no input of this release on Kubernetes is named KEY`): by the apply's run, or at plan with `plan_dry_run`. The provider checks a key's form alone (a letter or `_`, then letters, digits or `_`; not `tls`).",
 			},
 			"secret_inputs_wo": schema.MapAttribute{
 				Optional:            true,
