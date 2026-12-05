@@ -111,7 +111,7 @@ func (d *installDataSource) Schema(_ context.Context, _ datasource.SchemaRequest
 	default:
 		attrs["port"] = schema.Int64Attribute{Optional: true, MarkdownDescription: "SSH port (1–65535); left out, 22.", Validators: portValidators}
 		attrs["user"] = opt("SSH user; required with `host`.")
-		attrs["private_key_file"] = opt("The private key's path; left out, ssh's agent and default keys. A key that needs a passphrase logs in only through an ssh agent holding it: ssh runs asking nothing (`BatchMode=yes`).")
+		attrs["private_key_file"] = opt("The private key's path; left out, ssh's agent and default keys. A key that needs a passphrase logs in only through an ssh agent holding it: ssh runs asking nothing (`BatchMode=yes`). A path holding a `%` or `$`, which ssh expands in a key file's path, is refused.")
 		attrs["known_hosts_line"] = opt("The host's `known_hosts` line; required with `host`. That key alone is accepted.")
 		attrs["name"] = req("The project's name: the install directory `<name>/` on Docker; compared with the VM's.")
 		attrs["short_name"] = req("The installer's short name (`<short_name>-stow`).")

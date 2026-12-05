@@ -7,6 +7,10 @@ description: |-
 
 # The machine interface, as read
 
+The interface is Stowage's, and [its machine interface page](https://github.com/norvexlabs/stowage/blob/main/docs/machine-interface.md) defines it: every document's
+fields, the formats, the exit status. This page says how the provider reads it: what each answer
+does to a plan, an apply and the state, and the Stowage release each field it reads needs.
+
 - A verb (install and re-run, `upgrade`, `rollback`, `uninstall`) runs with `--json`: its
   standard output is one object, `{format, result, release, refused}`; its text goes to standard
   error. Every verb runs after a `describe --json` of the installer it runs (the fetched one, or
@@ -66,6 +70,8 @@ description: |-
   an index of one entry per platform, which `stowage_vm_seed` and the Kubernetes runs read for
   the machine's own. An installer before 0.40.0 tells none of them: the values are not read back,
   `size` and `firewall` are null, and its one linux/amd64 image is taken on linux/amd64 alone.
+- **Stowage 0.58.0 or later**: `vm seed --json` adds `capabilities`, which `stowage_vm_seed`
+  gives as it is (null before: an installer that gives no `capabilities` key tells nothing).
 - **Stowage 0.53.0 or later**: `vm seed --json` on `--platform metal-ipxe` (with `--device`,
   `--base-url` and `--network boot`) adds `netboot` (`base_url`, `script_name`, `boot_script`,
   `config_url`, `user_data_name`, `kernel_name`, `initrd_name`, `rootfs_name`, with a CA
@@ -88,7 +94,10 @@ description: |-
 - `status --json`'s `installed.installer` (the installer image by the digest the release's signed
   manifest gives) is where an upgrade reads the keys of the release installed: that installer's
   payload ([trust](trust.md)); when its registry cannot give it, on Docker, the payload of the
-  installer the install keeps (`<dir>/<short>-stow`): its last 24 bytes are the payload's length
-  (8 bytes, big-endian) and `STOWAGE-PAYLOAD1`, the tar before them holds `keys/`.
+  installer the install keeps (`<dir>/<short>-stow`), whose appended payload's `keys/` the provider
+  reads as Stowage's [publisher page](https://github.com/norvexlabs/stowage/blob/main/docs/publisher.md)
+  lays it out ("To verify an image").
 
-Stowage documents the interface itself in its README (`describe --json`, `status --json`, `--json` on the verbs).
+The provider's tests check each document it reads against Stowage's own files of them (every field
+set, as the installer prints it): a key the provider reads is one Stowage prints, with the type it
+reads.

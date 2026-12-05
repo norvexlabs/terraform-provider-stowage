@@ -214,6 +214,11 @@ func validateSSH(p path.Path, host, user, line, key types.String, port types.Int
 			diags.AddAttributeError(p.AtName("known_hosts_line"), "known_hosts_line does not parse", err.Error())
 		}
 	}
+	if known(key) {
+		if err := target.ValidateKeyFile(key.ValueString()); err != nil {
+			diags.AddAttributeError(p.AtName("private_key_file"), "private_key_file ssh would misread", err.Error())
+		}
+	}
 	if known(host) && known(user) {
 		if err := target.ValidateHostUser(host.ValueString(), user.ValueString()); err != nil {
 			diags.AddAttributeError(p.AtName("host"), "host or user ssh would misread", err.Error())

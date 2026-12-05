@@ -40,7 +40,7 @@ output "notes_version" {
 - `host` (String) The Docker host, reached by the system `ssh`; left out, the machine running OpenTofu.
 - `known_hosts_line` (String) The host's `known_hosts` line; required with `host`. That key alone is accepted.
 - `port` (Number) SSH port (1–65535); left out, 22.
-- `private_key_file` (String) The private key's path; left out, ssh's agent and default keys. A key that needs a passphrase logs in only through an ssh agent holding it: ssh runs asking nothing (`BatchMode=yes`).
+- `private_key_file` (String) The private key's path; left out, ssh's agent and default keys. A key that needs a passphrase logs in only through an ssh agent holding it: ssh runs asking nothing (`BatchMode=yes`). A path holding a `%` or `$`, which ssh expands in a key file's path, is refused.
 - `user` (String) SSH user; required with `host`.
 - `work_dir` (String) The directory holding the install directory `<name>/`, an absolute, clean path; left out, the SSH user's home.
 

@@ -79,7 +79,7 @@ Optional:
 - `install_id` (String) The install's `id`, `<work_dir>/<name>` (`stowage_docker_install`'s `id`): its kept installer `<id>/<short_name>-stow` runs. One that is not an absolute, clean path is refused at validation (`install_id is not an install's id`); a directory holding no install is an apply error (`No install there`). Required.
 - `known_hosts_line` (String) The host's `known_hosts` line (`host keytype base64`); required with `host`. That key alone is accepted (`StrictHostKeyChecking=yes`), never one learnt on first contact.
 - `port` (Number) SSH port; left out, 22.
-- `private_key_file` (String) Path of the SSH private key on the machine running OpenTofu; left out, ssh's agent and default keys. A key that needs a passphrase logs in only through an ssh agent holding it: ssh runs asking nothing (`BatchMode=yes`).
+- `private_key_file` (String) Path of the SSH private key on the machine running OpenTofu; left out, ssh's agent and default keys. A key that needs a passphrase logs in only through an ssh agent holding it: ssh runs asking nothing (`BatchMode=yes`). A path holding a `%` or `$`, which ssh expands in a key file's path, is refused.
 - `short_name` (String) The installer's short name (`stowage_docker_install`'s `short_name`). Required.
 - `user` (String) SSH user; required with `host`.
 
@@ -102,7 +102,7 @@ Optional:
 - `host` (String) The VM's address (`stowage_vm_install`'s `host`). Required.
 - `known_hosts_line` (String) The VM's own `known_hosts` line: `stowage_vm_install`'s `host_key_line`. That key alone is accepted. Required.
 - `port` (Number) SSH port; left out, 22.
-- `private_key_file` (String) Path of the SSH private key on the machine running OpenTofu; left out, ssh's agent and default keys. A key that needs a passphrase logs in only through an ssh agent holding it: ssh runs asking nothing (`BatchMode=yes`).
+- `private_key_file` (String) Path of the SSH private key on the machine running OpenTofu; left out, ssh's agent and default keys. A key that needs a passphrase logs in only through an ssh agent holding it: ssh runs asking nothing (`BatchMode=yes`). A path holding a `%` or `$`, which ssh expands in a key file's path, is refused.
 - `short_name` (String) The installer's short name: the VM runs `sudo -n <short_name>-stow`. Required.
 - `user` (String) The SSH user, in the VM's admin group (`sudo` without a password). Required.
 

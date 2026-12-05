@@ -50,6 +50,6 @@ the release's images and its disks. Then the provider reads the site's registry:
 - a cloud's image is registered from the disk the seed wrote (`disk_dir`) by the example's
   `image/` root, whose own provider must reach the cloud.
 
-**The tools**: `ssh` (OpenSSH ≥ 8.5) for every remote target; `helm` (3.14 or later) and `kubectl`
+**The tools**: `ssh` (OpenSSH) for every remote target; `helm` (3.14 or later) and `kubectl`
 for Kubernetes; `xorriso` and `jq` for a hypervisor's seed ISO. No Docker on the machine running
 OpenTofu.

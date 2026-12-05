@@ -236,11 +236,22 @@ A lost host's install is made again in one apply from its `secrets export` and a
 
 The system `ssh` runs with `BatchMode=yes`, `StrictHostKeyChecking=yes`, a private 0600
 `known_hosts` file (in a 0700 temporary directory, removed after the run) holding the given key
-(on a VM, the keys it may serve: see `seed_boot_id`) under `HostKeyAlias=stowage-target`, `GlobalKnownHostsFile=/dev/null`, `KnownHostsCommand=none`,
+(on a VM, the keys it may serve: see `seed_boot_id`) under `HostKeyAlias=stowage-target`, `GlobalKnownHostsFile=/dev/null`, `HashKnownHosts=no`, `KnownHostsCommand=none`,
 `CheckHostIP=no`, `UpdateHostKeys=no`, `VerifyHostKeyDNS=no` (no SSHFP record trusted),
 `ControlMaster=no` and `ControlPath=none` (no connection another ssh opened is reused),
 `ConnectTimeout=30`, and with a key file `IdentitiesOnly=yes`. The user's `~/.ssh/config` still
-applies to everything else (a `ProxyJump`, for one). Output is kept up to 16 MiB per stream.
+applies to everything else (a `ProxyJump`, for one). Output is kept up to 16 MiB per stream. These
+are the trust options Stowage's own ssh takes (its `vm` verbs over SSH).
+
+Before the first run on a host, `ssh -G` reads these options without connecting (once per host in
+an OpenTofu run). An ssh that does not know `KnownHostsCommand` (before OpenSSH 8.5: older Windows
+builds' built-in ssh, RHEL 8) never runs a known-hosts
+command, so the option is left out for it; any other option ssh refuses stops the apply there,
+before a connection, with ssh's message and the fix: correct the `~/.ssh/config` or
+`/etc/ssh/ssh_config` line it names, or use an ssh that reads these options. The private
+`known_hosts` file's directory is in the system's temporary directory (`TMPDIR`; on Windows `TMP`
+or `TEMP`); one whose path holds a `"`, `%`, `$` or `\`, which ssh reads as quoting or expands, is
+refused.
 
 A program on a remote target runs as the login shell parses its command line, each word quoted
 for a POSIX shell (`sh`, `bash`, `dash`, `zsh`, `ksh`): a csh-family login shell is not one.

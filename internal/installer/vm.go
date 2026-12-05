@@ -260,13 +260,21 @@ func (v VM) TakesInputs(ctx context.Context, version string) (bool, error) {
 	default:
 		return false, &FailedError{Verb: "updates", Exit: exit, Stderr: tail(stderr)}
 	}
-	var u struct {
-		TakesInputs bool `json:"takes_inputs"`
-	}
+	var u updatesDoc
 	if err := json.Unmarshal(stdout, &u); err != nil {
 		return false, &FailedError{Verb: "updates", Exit: exit, Stderr: tail(stderr), Cause: err}
 	}
 	return u.TakesInputs, nil
+}
+
+// updatesDoc is what the provider reads of `updates --json`.
+type updatesDoc struct {
+	TakesInputs bool `json:"takes_inputs"`
+}
+
+// networkDoc is what the provider reads of `network --json`.
+type networkDoc struct {
+	Roles []NICRole `json:"roles"`
 }
 
 // VMInstall is what the VM's `install` is given: a first install, or its re-run.
@@ -419,9 +427,7 @@ func (v VM) NetworkRoles(ctx context.Context) ([]NICRole, error) {
 	case exit != 0:
 		return nil, &FailedError{Verb: "network --json", Exit: exit, Stderr: tail(stderr)}
 	}
-	var n struct {
-		Roles []NICRole `json:"roles"`
-	}
+	var n networkDoc
 	if err := json.Unmarshal(stdout, &n); err != nil {
 		return nil, fmt.Errorf("network --json: %w", err)
 	}

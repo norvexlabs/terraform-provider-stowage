@@ -8,7 +8,7 @@ DOCKER_GO  := docker run --rm --memory 4g -u $(shell id -u):$(shell id -g) -e HO
               -e GOMODCACHE=/cache/mod -e GOFLAGS=-trimpath -v $(GOCACHE_DIR):/cache -v $(CURDIR):/src -w /src
 GO         := $(DOCKER_GO) golang:$(GO_VERSION)-bookworm
 
-.PHONY: all check docs-check build install-local release-check test hooks-test acc-docker acc-k8s acc-image acc-vm acc-vm-names acc-libvirt examples-test fmt tidy docs shell hooks clean
+.PHONY: all check docs-check build install-local release-check test stack-sync hooks-test acc-docker acc-k8s acc-image acc-vm acc-vm-names acc-libvirt examples-test fmt tidy docs shell hooks clean
 
 all: check build
 
@@ -80,6 +80,9 @@ acc-libvirt: build acc-image ## examples/guides/libvirt-vm against libvirtd and 
 
 examples-test: build ## tofu validate and tofu test (command = plan, mocked providers) of every example root (test/examples.sh); prints PASS
 	bash test/examples.sh
+
+stack-sync:       ## README's stack block, docs/img/stack.svg and the machine objects the tests read, compared with a Stowage checkout (STOWAGE_DIR, default ../stowage); prints PASS
+	sh test/stack-sync.sh
 
 hooks-test:       ## the hooks' branches (test/hooks.sh), on this machine; make check runs it too
 	bash test/hooks.sh

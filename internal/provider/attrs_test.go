@@ -211,6 +211,40 @@ func TestDockerAcmeCA(t *testing.T) {
 	}
 }
 
+// kit_wo beside given_wo is refused at validation when both are known, and passes it when one is
+// not known yet (a module's variable fed by another resource): the apply's validation, the values
+// known, refuses the pair, and nothing is installed.
+func TestKitWithGivenUnknownAtValidation(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	unknown := tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
+	kit := "-----BEGIN AGE ENCRYPTED FILE-----\nKIT\n"
+	for name, extra := range map[string]map[string]tftypes.Value{
+		"given unknown":   {"kit_wo": str(kit), "kit_code_wo": str(kitCode), "given_wo": unknown},
+		"kit unknown":     {"kit_wo": unknown, "kit_code_wo": unknown, "kit_wo_version": unknown, "given_wo": str("project: notes\n")},
+		"version unknown": {"kit_wo_version": unknown, "given_wo": str("project: notes\n")},
+	} {
+		if got := diagText(h.validate(h.dockerConfig(extra))); strings.Contains(got, "kit_wo with given_wo") {
+			t.Errorf("%s: refused at validation: %q", name, got)
+		}
+	}
+	for name, extra := range map[string]map[string]tftypes.Value{
+		"kit":     {"kit_wo": str(kit), "kit_code_wo": str(kitCode), "given_wo": str("project: notes\n")},
+		"version": {"kit_wo_version": str("k1"), "given_wo": str("project: notes\n")},
+	} {
+		hc := newHarness(t, nil)
+		cfg := hc.dockerConfig(extra)
+		if got := errorsOf(hc.apply(nil, hc.plan(nil, cfg).PlannedState, cfg).Diagnostics); !strings.Contains(got, "kit_wo with given_wo") || len(hc.fake.callsOf("install")) != 0 {
+			t.Errorf("%s: create %q %q", name, got, hc.fake.ops())
+		}
+		hv, f := newVMHarness(t)
+		cfg = hv.vmConfig("1.1.0", extra)
+		if got := errorsOf(hv.apply(nil, hv.plan(nil, cfg).PlannedState, cfg).Diagnostics); !strings.Contains(got, "kit_wo with given_wo") || len(f.callsOf("install")) != 0 {
+			t.Errorf("%s: VM create %q %q", name, got, f.ops())
+		}
+	}
+}
+
 // A kit and its code go to the first install as files on standard input, never in state; a later
 // change of kit_wo_version runs nothing, with a warning; a kit expected and absent (the
 // ephemeral stowage_kit null: lost) is refused before anything runs; the settings it needs are
@@ -245,6 +279,7 @@ func TestDockerKit(t *testing.T) {
 		"with given":        {map[string]tftypes.Value{"kit_wo": str(kit), "kit_code_wo": str(kitCode), "given_wo": str("project: notes\n")}, "kit_wo with given_wo"},
 		"version and given": {map[string]tftypes.Value{"kit_wo_version": str("k1"), "given_wo": str("project: notes\n")}, "kit_wo with given_wo"},
 		"root not PEM":      {map[string]tftypes.Value{"acme_ca_root": str("root")}, "acme_ca_root is not PEM"},
+		"key file %":        {map[string]tftypes.Value{"docker": h.block("docker", map[string]tftypes.Value{"host": str("192.0.2.5"), "user": str("ops"), "known_hosts_line": str("h ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"), "private_key_file": str("/k/100%done/id")})}, "private_key_file ssh would misread"},
 	} {
 		if got := diagText(h.validate(h.dockerConfig(c.extra))); !strings.Contains(got, c.want) {
 			t.Errorf("%s: %q", name, got)

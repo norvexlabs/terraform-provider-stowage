@@ -339,6 +339,46 @@ func TestSeedStowageVersion(t *testing.T) {
 	}
 }
 
+// capabilities are the seed's list, [] included; null from a seed that gives none (before Stowage
+// 0.58.0), which tells nothing.
+func TestSeedCapabilities(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		json string
+		want []string
+	}{
+		"given": {strings.Replace(seedJSON, `"await_secrets":true}`, `"await_secrets":true,"capabilities":["ssh-allow"]}`, 1), []string{"ssh-allow"}},
+		"none":  {strings.Replace(seedJSON, `"await_secrets":true}`, `"await_secrets":true,"capabilities":[]}`, 1), []string{}},
+		"old":   {seedJSON, nil},
+	} {
+		s := newSeedHarness(t, nil)
+		if c.want != nil && c.json == seedJSON {
+			t.Fatalf("%s: the mutation does nothing", name)
+		}
+		s.fake.set("install", reply{stdout: c.json})
+		a := s.create(s.config(nil))
+		if d := errorsOf(a.Diagnostics); d != "" {
+			t.Fatalf("%s: %s", name, d)
+		}
+		v := s.attrs(a.NewState)["capabilities"]
+		if c.want == nil {
+			if !v.IsNull() {
+				t.Errorf("%s: capabilities %v, want null", name, v)
+			}
+			continue
+		}
+		var got []tftypes.Value
+		if err := v.As(&got); err != nil || len(got) != len(c.want) {
+			t.Fatalf("%s: capabilities %v %v", name, v, err)
+		}
+		for i, g := range got {
+			if asString(t, g) != c.want[i] {
+				t.Errorf("%s: capabilities %v", name, got)
+			}
+		}
+	}
+}
+
 // The seed keeps its installer for this machine (ctl_path, outside the run's directory), the size
 // and firewall its release takes; a refresh writes ctl_path again when it is gone.
 func TestSeedCtlPathSizeFirewall(t *testing.T) {

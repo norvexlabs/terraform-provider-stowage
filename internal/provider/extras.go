@@ -236,7 +236,9 @@ func validateExtras(m *installModel, diags *diag.Diagnostics) {
 	if m.KitWO.IsNull() && m.KitWOVersion.IsNull() && known(m.KitCodeWO) {
 		diags.AddAttributeError(path.Root("kit_code_wo"), "kit_code_wo without kit_wo", "The code opens a kit: give kit_wo, or remove kit_code_wo.")
 	}
-	if (!m.KitWO.IsNull() || !m.KitWOVersion.IsNull()) && !m.GivenWO.IsNull() {
+	// Known alone: a value not known yet (a module's variable fed by another resource) may be
+	// null, and OpenTofu validates the configuration again before the apply, the values known.
+	if (known(m.KitWO) || known(m.KitWOVersion)) && known(m.GivenWO) {
 		diags.AddAttributeError(path.Root("kit_wo"), "kit_wo with given_wo", "A kit gives what given_wo gives: give one of them.")
 	}
 	if r := m.AcmeCARoot.ValueString(); known(m.AcmeCARoot) && !strings.Contains(r, "-----BEGIN CERTIFICATE-----") {

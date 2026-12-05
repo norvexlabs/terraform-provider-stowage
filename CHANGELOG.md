@@ -5,7 +5,24 @@ follow [SemVer](https://semver.org/).
 
 ## [0.14.0]
 
+### Added
+
+- `stowage_vm_seed`'s `capabilities`: what the Stowage that built the seed's OS offers, as its
+  installer lists them (Stowage 0.58.0 or later; null before), for a root to test a name
+  (`ssh-allow`) rather than compare versions.
+
+### Changed
+
+- A remote target's ssh runs with the same trust options as Stowage's own ssh (`HashKnownHosts=no`
+  added), and reads them first without connecting: an OpenSSH before 8.5 (older Windows
+  builds' built-in, RHEL 8), which never runs a known-hosts command, now works, without `KnownHostsCommand=none`;
+  any other option ssh refuses stops the apply before a connection, with ssh's message and the
+  fix. A `private_key_file` whose path holds a `%` or `$`, which ssh expands, is refused at plan.
+
 ### Fixed
+
+- `kit_wo` (or `kit_wo_version`) beside a `given_wo` not known at plan — a module's variable fed by
+  another resource — is no longer refused at plan; the pair is refused once both are known.
 
 - `stowage_vm_install`'s create refuses at once a `private_key_file` that needs a passphrase when
   no ssh agent the host would use holds the key, naming `ssh-add`, rather than waiting out the

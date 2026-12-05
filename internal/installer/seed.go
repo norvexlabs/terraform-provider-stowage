@@ -57,6 +57,9 @@ type Seed struct {
 	// StowageVersion is the Stowage release that built the OS the VM runs once installed (the
 	// release manifest's stowage_version), opaque: Stowage 0.57.0 or later; "" before.
 	StowageVersion string `json:"stowage_version"`
+	// Capabilities are what that Stowage offers, sorted names a program tests rather than ordering
+	// versions: Stowage 0.58.0 or later; nil before, which tells nothing.
+	Capabilities []string `json:"capabilities"`
 }
 
 // SeedSize is the VM's size the release takes: its CPUs, its memory in MiB and the app's space in

@@ -104,6 +104,7 @@ type seedModel struct {
 	Firewall       types.Object   `tfsdk:"firewall"`
 	AwaitGiven     types.List     `tfsdk:"await_given"`
 	StowageVersion types.String   `tfsdk:"stowage_version"`
+	Capabilities   types.List     `tfsdk:"capabilities"`
 	Timeouts       timeouts.Value `tfsdk:"timeouts"`
 }
 
@@ -234,7 +235,10 @@ func (r *seedResource) Schema(ctx context.Context, _ resource.SchemaRequest, res
 				MarkdownDescription: "The secret inputs the release's answers would hold, sorted (never a value), which the first install waits for too: `stowage_vm_install`'s `given_wo` gives them over SSH. Empty when none.",
 				PlanModifiers:       []planmodifier.List{listplanmodifier.UseStateForUnknown()}},
 			"stowage_version": out("The Stowage release that built the OS the seed's VM runs once installed (`vm seed --json`'s `stowage_version`, the release manifest's): a root gates on it what needs an OS of a given Stowage (`stowage_vm_install`'s `ssh_allow` needs 0.50.0 or later). The first install's OS: an upgrade of the VM installs the OS of its new release. Null from an installer made before Stowage 0.57.0, which does not give it, and on a seed this provider made before 0.12.0 (a seed is generated once: nothing reads it again).", false),
-			"ctl_path":        out("The installer for the machine running OpenTofu, `<short_name>-stow` with the release's payload, kept in the provider's cache (the user's cache directory's `terraform-provider-stowage/installers/<index digest>/<os>-<arch>/`): the program a root's steps run (`vm truenas import-image|seed|stop`, `vm host-key`, `vm kit …`). Every plan names this machine's, `-refresh=false` included: a program gone, or state naming another machine's cache, is fetched into this machine's cache (checked against the provider's `public_keys`), written by a refresh, planned as an in-place update without one.", false),
+			"capabilities": schema.ListAttribute{Computed: true, ElementType: types.StringType,
+				MarkdownDescription: "What the Stowage that built the seed's OS offers, sorted names (`vm seed --json`'s `capabilities`, as Stowage's machine interface lists them): a root tests a name (`contains(…, \"ssh-allow\")`) rather than ordering versions. `ssh-allow`: the VM keeps the SSH sources `ssh-allow set` gave over the seed's at every boot. The first install's OS, as `stowage_version`. Null from an installer made before Stowage 0.58.0, which does not give it (go by `stowage_version` there), and on a seed this provider made before 0.14.0 (a seed is generated once: nothing reads it again).",
+				PlanModifiers:       []planmodifier.List{listplanmodifier.UseStateForUnknown()}},
+			"ctl_path": out("The installer for the machine running OpenTofu, `<short_name>-stow` with the release's payload, kept in the provider's cache (the user's cache directory's `terraform-provider-stowage/installers/<index digest>/<os>-<arch>/`): the program a root's steps run (`vm truenas import-image|seed|stop`, `vm host-key`, `vm kit …`). Every plan names this machine's, `-refresh=false` included: a program gone, or state naming another machine's cache, is fetched into this machine's cache (checked against the provider's `public_keys`), written by a refresh, planned as an in-place update without one.", false),
 			"size": schema.ObjectAttribute{Computed: true, AttributeTypes: sizeType,
 				MarkdownDescription: "The VM's size the release takes: `cpus`, `memory_mib` and `app_gib` (the app's space, which each disk's `disk_gib` adds to `os_gib`), each `{min, recommended}`. A root refuses a VM under `min` and warns under `recommended`. Null from an installer made before Stowage 0.40.0.",
 				PlanModifiers:       []planmodifier.Object{objectplanmodifier.UseStateForUnknown()}},
@@ -405,6 +409,10 @@ func (r *seedResource) Create(ctx context.Context, req resource.CreateRequest, r
 	if seed.StowageVersion != "" {
 		m.StowageVersion = types.StringValue(seed.StowageVersion)
 	}
+	// A seed giving no capabilities key (nil) is null; one giving [] is empty.
+	caps, d4 := types.ListValueFrom(ctx, types.StringType, seed.Capabilities)
+	resp.Diagnostics.Append(d4...)
+	m.Capabilities = caps
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
 

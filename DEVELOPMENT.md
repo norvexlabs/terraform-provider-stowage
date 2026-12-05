@@ -21,6 +21,7 @@ Docker is the only requirement.
 | `make shell` | toolchain container |
 | `make hooks` | commit identity + .githooks |
 | `make hooks-test` | the hooks' test (test/hooks.sh) on this machine; make check runs it too |
+| `make stack-sync` | README's stack block, `docs/img/stack.svg` and `internal/installer/testdata/machine/*.json` compared byte for byte with a Stowage checkout (`STOWAGE_DIR`, default `../stowage`; test/stack-sync.sh); prints PASS |
 | `make release-check` | goreleaser check + a snapshot release (zips, manifest, checksums; unsigned) in dist/, in Docker |
 | `make acc-k8s` | the Kubernetes target through tofu on a kind cluster, against a real Stowage, in a container; prints PASS |
 | `make acc-vm` | the VM target and `stowage_vm_seed` on a real TrueNAS VM (`STOWAGE_VM_ENV=<file>`), in the same container; prints PASS |
@@ -182,6 +183,8 @@ echo "verified" || echo "NOT VERIFIED: the step that failed said why, above" >&2
 | `.github/workflows/` | `ci.yml` (check and build), `release.yml` (a pushed tag's release) |
 | `.githooks/` | the commit identity, push and private-words guards (`make hooks`) |
 | `test/hooks.sh` | the hooks' test |
+| `test/stack-sync.sh` | what this repository shares with Stowage, compared with a Stowage checkout (`make stack-sync`) |
+| `internal/installer/testdata/machine/` | Stowage's machine objects as files, every field set (its `internal/install/testdata/machine`), each document the provider decodes checked against them |
 | `test/acc-docker.sh`, `test/acc-k8s.sh`, `test/acc-vm.sh`, `test/acc-libvirt.sh` | the acceptance tests (`make acc-docker`, `acc-k8s`, `acc-vm`, `acc-libvirt`); `test/acc.Dockerfile` their runner, `test/acc-vm-run.sh` acc-vm's launcher, `test/libvirtd/` the libvirtd container acc-libvirt applies against |
 | `test/examples.sh` | the example roots' `tofu validate` and `tofu test` (`make examples-test`) |
 | `test/tofu.sh`, `test/schema.sh` | the pinned OpenTofu; the provider's schema by it (`make docs`) |
