@@ -357,7 +357,7 @@ that a stopped VM, which answers no SSH, can still be planned:
 
 `stowage_vm_seed`'s `ssh_allow` writes the sources SSH accepts at the VM's first boot only; from
 then on `stowage_vm_install`'s `ssh_allow` changes them in place (an OS built by Stowage 0.50.0 or
-later): the last step of a create or an update, after any reboot,
+later; before, SSH keeps the seed's sources, with a warning, until an upgrade: [the resource's page](../resources/vm_install.md#an-os-without-ssh-allow)): the last step of a create or an update, after any reboot,
 `sudo -n <short>-stow ssh-allow --json`, then, when the sources differ,
 `sudo -n <short>-stow ssh-allow set <sources, sorted> --json` and
 `sudo -n <short>-stow ssh-allow confirm --json` over a new SSH connection, which the VM lets in only

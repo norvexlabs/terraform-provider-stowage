@@ -72,7 +72,7 @@ func vmAttributes() map[string]schema.Attribute {
 			"Applied after the apply's other steps, once the VM is back from any reboot; at create, after the install, and a failure there is a warning: the install is recorded, and the next plan shows an update that applies the sources again. " +
 			"A refresh reads the VM's sources into state, so a change made on the VM shows in the plan (a change awaiting confirmation there is read as its sources, with a warning; a rule file that does not read as SSH's sources leaves state as it is, with a warning). " +
 			"Left out, the provider never reads nor changes them. Each source is refused at plan unless it is a CIDR equal to its masked form (`192.0.2.9/24` is refused, naming `192.0.2.0/24`), an IPv4 network written IPv4-mapped is refused, naming its IPv4 form (`::ffff:203.0.113.0/120` → `203.0.113.0/24`), and an empty set is refused. " +
-			"Changing the sources from an address the old ones refuse cannot reach the VM: add the new address beside the old, apply, then take the old out (the VM guide). Needs an OS built by Stowage " + installer.SSHAllowMinStowage + " or later (`<short>-stow ssh-allow`).",
+			"Changing the sources from an address the old ones refuse cannot reach the VM: add the new address beside the old, apply, then take the old out (the VM guide). On an OS built by Stowage before " + installer.SSHAllowMinStowage + " (no `<short>-stow ssh-allow`), SSH keeps the seed's sources: a warning, `ssh_allow` recorded as configured, and set by the apply whose `version` leaves that release.",
 		Validators: []validator.Set{setvalidator.SizeAtLeast(1), setvalidator.ValueStringsAre(maskedCIDR{})},
 	}
 	vm["power"] = schema.StringAttribute{
@@ -150,7 +150,22 @@ func planVM(ctx context.Context, plan, state *installModel, resp *resource.Modif
 	}
 	if !plan.VM.SSHAllow.IsNull() && sshAllowPending(ctx, resp.Private) {
 		resp.Diagnostics.AddAttributeWarning(sshAllowPath, "SSH's sources not set yet",
-			"The create recorded ssh_allow and did not set it on the VM (its warning said why): this apply sets it (`ssh-allow set`, then `ssh-allow confirm` over a new SSH connection).")
+			"An earlier apply recorded ssh_allow and did not set it on the VM (its warning said why), or a refresh found the VM's OS able to set it: this apply sets it (`ssh-allow set`, then `ssh-allow confirm` over a new SSH connection).")
+	}
+	if marked := sshAllowUnsupported(ctx, resp.Private); !plan.VM.SSHAllow.IsNull() && marked != "" {
+		switch {
+		case !known(plan.VM.Version):
+			resp.Diagnostics.AddAttributeWarning(sshAllowPath, "SSH's sources may be set after the release change",
+				fmt.Sprintf("The VM's OS (release %s) has no ssh-allow verb, and version is not known until the apply: when it names another release, whose OS has the verb (built by Stowage %s or later), the apply sets ssh_allow after the release change; when it names %s, nothing changes.", marked, installer.SSHAllowMinStowage, marked))
+		case plan.VM.Version.ValueString() != marked:
+			resp.Diagnostics.AddAttributeWarning(sshAllowPath, "SSH's sources set after the release change",
+				fmt.Sprintf("The VM's OS (release %s) has no ssh-allow verb: this apply sets ssh_allow after the release change, when the new release's OS has it (built by Stowage %s or later).", marked, installer.SSHAllowMinStowage))
+		case !plan.VM.SSHAllow.Equal(state.VM.SSHAllow):
+			resp.Diagnostics.AddAttributeWarning(sshAllowPath, "SSH's sources are the seed's, not ssh_allow",
+				noSSHAllowDetail(plan.VM.ShortName.ValueString(), marked)+" This apply tries the changed ssh_allow on it again, and records it as configured.")
+		default:
+			resp.Diagnostics.AddAttributeWarning(sshAllowPath, "SSH's sources are the seed's, not ssh_allow", noSSHAllowDetail(plan.VM.ShortName.ValueString(), marked))
+		}
 	}
 	if imported(state) && len(attach) > 0 {
 		resp.Diagnostics.AddAttributeWarning(path.Root("vm").AtName("interfaces"), "The first apply reads the VM's NICs",
@@ -1318,7 +1333,7 @@ func (r *installResource) readVM(ctx context.Context, m *installModel, resp *res
 	retireSeed(m, st)
 	r.readBack(m, st.Values)
 	r.readBackup(ctx, m, &resp.Diagnostics)
-	readSSHAllow(ctx, v, m, &resp.Diagnostics)
+	readSSHAllow(ctx, v, m, resp.Private, &resp.Diagnostics)
 	resp.Diagnostics.Append(dropUnrecorded(ctx, m, &st.Status)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
 }

@@ -15,7 +15,7 @@ const SSHAllowMinStowage = "0.50.0"
 
 // ErrNoSSHAllow is a VM's `<short>-stow` without the ssh-allow verb: one of an OS built with
 // Stowage before SSHAllowMinStowage.
-var ErrNoSSHAllow = fmt.Errorf("the VM's installer has no ssh-allow verb (an OS built with Stowage before %s): set version to a release built by Stowage %s or later and apply, then ssh_allow", SSHAllowMinStowage, SSHAllowMinStowage)
+var ErrNoSSHAllow = fmt.Errorf("the VM's installer has no ssh-allow verb (an OS built with Stowage before %s): its SSH sources are the seed's until a release built by Stowage %s or later runs", SSHAllowMinStowage, SSHAllowMinStowage)
 
 // ErrSSHPending is a `ssh-allow set` refused because a change of SSH's sources awaits
 // confirmation already.

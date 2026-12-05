@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -81,6 +82,41 @@ func setSSHAllowPending(ctx context.Context, p privateData, on bool, diags *diag
 	diags.Append(p.SetKey(ctx, sshAllowPendingKey, b)...)
 }
 
+// sshAllowUnsupportedKey is the private state's key holding the release (vm.version) whose OS has
+// no ssh-allow verb (built by Stowage before installer.SSHAllowMinStowage): ssh_allow is recorded
+// as configured, SSH keeps the seed's sources, and an update sets them again once version leaves
+// that release or ssh_allow changes. Not the pending mark: that makes every plan an update.
+const sshAllowUnsupportedKey = "ssh_allow_unsupported"
+
+// sshAllowUnsupported is the release the mark holds; "" when none.
+func sshAllowUnsupported(ctx context.Context, p privateData) string {
+	if p == nil || reflect.ValueOf(p).IsNil() {
+		return ""
+	}
+	b, _ := p.GetKey(ctx, sshAllowUnsupportedKey)
+	var release string
+	if json.Unmarshal(b, &release) != nil {
+		return "" // none, or not a mark this provider wrote
+	}
+	return release
+}
+
+// setSSHAllowUnsupported sets the mark to release, a JSON string (private state holds JSON); ""
+// removes it.
+func setSSHAllowUnsupported(ctx context.Context, p privateData, release string, diags *diag.Diagnostics) {
+	var b []byte
+	if release != "" {
+		b, _ = json.Marshal(release) // a string always marshals
+	}
+	diags.Append(p.SetKey(ctx, sshAllowUnsupportedKey, b)...)
+}
+
+// noSSHAllowDetail says why SSH's sources are the seed's on release's OS, and the fix.
+func noSSHAllowDetail(short, release string) string {
+	return fmt.Sprintf("The VM's OS (release %s) has no `%s-stow ssh-allow` verb: it was built by Stowage before %s. SSH accepts the sources the seed gave its first boot, not ssh_allow, which state records as configured although the VM does not enforce it. Set version to a release built by Stowage %s or later: that apply sets them.",
+		release, short, installer.SSHAllowMinStowage, installer.SSHAllowMinStowage)
+}
+
 // sshSources are s's elements, sorted.
 func sshSources(ctx context.Context, s types.Set, diags *diag.Diagnostics) []string {
 	var out []string
@@ -158,16 +194,33 @@ func (r *installResource) createSSHAllow(ctx context.Context, m *installModel, r
 	if err == nil {
 		err = applySSHAllow(ctx, v, want)
 	}
+	if errors.Is(err, installer.ErrNoSSHAllow) {
+		release := m.VM.Version.ValueString()
+		resp.Diagnostics.AddAttributeWarning(sshAllowPath, "SSH's sources are the seed's, not ssh_allow", noSSHAllowDetail(m.VM.ShortName.ValueString(), release))
+		setSSHAllowPending(ctx, resp.Private, false, &resp.Diagnostics)
+		setSSHAllowUnsupported(ctx, resp.Private, release, &resp.Diagnostics)
+		return
+	}
 	if err != nil {
 		resp.Diagnostics.AddAttributeWarning(sshAllowPath, "SSH's sources are not set on the VM",
 			err.Error()+"\n\nThe install is recorded: the next plan shows an update that sets ssh_allow again.")
 		return // pending since createVM marked it
 	}
 	setSSHAllowPending(ctx, resp.Private, false, &resp.Diagnostics)
+	setSSHAllowUnsupported(ctx, resp.Private, "", &resp.Diagnostics)
 }
 
-// sshAllowDue says whether an update sets the VM's SSH sources: ssh_allow managed, and changed or
-// pending from the create. When due, plan's ssh_allow is set back to state's, so every state the
+// sshAllowRetry says whether the unsupported mark names another release than plan's version (not
+// known yet included): the update after the release change tries the sources again.
+func sshAllowRetry(ctx context.Context, p privateData, plan *installModel) bool {
+	marked := sshAllowUnsupported(ctx, p)
+	return marked != "" && (!known(plan.VM.Version) || plan.VM.Version.ValueString() != marked)
+}
+
+// sshAllowDue says whether an update sets the VM's SSH sources: ssh_allow managed, and changed,
+// pending from the create, version changed (the release's OS may have or lack the verb: the
+// update reads it after the reboot, and marks one without it), or marked unsupported at a release
+// version leaves. When due, plan's ssh_allow is set back to state's, so every state the
 // update's other steps save records the sources the VM holds; updateSSHAllow records want once
 // they are set.
 func sshAllowDue(ctx context.Context, p privateData, plan, state *installModel) (want types.Set, due bool) {
@@ -175,7 +228,7 @@ func sshAllowDue(ctx context.Context, p privateData, plan, state *installModel) 
 		return types.Set{}, false
 	}
 	want = plan.VM.SSHAllow
-	if want.Equal(state.VM.SSHAllow) && !sshAllowPending(ctx, p) {
+	if want.Equal(state.VM.SSHAllow) && plan.VM.Version.Equal(state.VM.Version) && !sshAllowPending(ctx, p) && !sshAllowRetry(ctx, p, plan) {
 		return want, false
 	}
 	vmc := *plan.VM
@@ -185,7 +238,8 @@ func sshAllowDue(ctx context.Context, p privateData, plan, state *installModel) 
 }
 
 // updateSSHAllow sets the VM's SSH sources to want, the update's last step, and records them.
-// A failure leaves state's (as the steps before saved it), the pending mark as it was.
+// A failure leaves state's (as the steps before saved it), the pending mark as it was; an OS
+// without the verb records want, with a warning, and marks the release it runs.
 func (r *installResource) updateSSHAllow(ctx context.Context, resp *resource.UpdateResponse, want types.Set) {
 	var m installModel
 	if resp.Diagnostics.Append(resp.State.Get(ctx, &m)...); resp.Diagnostics.HasError() || m.VM == nil {
@@ -199,7 +253,11 @@ func (r *installResource) updateSSHAllow(ctx context.Context, resp *resource.Upd
 	if err == nil {
 		err = applySSHAllow(ctx, v, sources)
 	}
-	if err != nil {
+	unsupported := ""
+	if errors.Is(err, installer.ErrNoSSHAllow) {
+		unsupported = m.VM.Version.ValueString()
+		resp.Diagnostics.AddAttributeWarning(sshAllowPath, "SSH's sources are the seed's, not ssh_allow", noSSHAllowDetail(m.VM.ShortName.ValueString(), unsupported))
+	} else if err != nil {
 		// err.Error() whole: a refusal of a confirm or a revert comes after a change was made.
 		resp.Diagnostics.AddAttributeError(sshAllowPath, "Setting SSH's sources on the VM", err.Error())
 		return
@@ -209,16 +267,30 @@ func (r *installResource) updateSSHAllow(ctx context.Context, resp *resource.Upd
 	m.VM = &vmc
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 	setSSHAllowPending(ctx, resp.Private, false, &resp.Diagnostics)
+	setSSHAllowUnsupported(ctx, resp.Private, unsupported, &resp.Diagnostics)
 }
 
 // readSSHAllow refreshes a managed ssh_allow from the VM's `ssh-allow --json`: a change awaiting
 // confirmation there is read as its sources, with a warning; a rule file that does not read as
-// SSH's sources, or a read that fails, leaves state's, with a warning.
-func readSSHAllow(ctx context.Context, v installer.VM, m *installModel, diags *diag.Diagnostics) {
+// SSH's sources, or a read that fails, leaves state's, with a warning. It keeps the unsupported
+// mark on the release the VM runs: an OS without the verb (one rolled back or changed outside
+// OpenTofu included) sets it and leaves state's, which the plan's warning explains; one that
+// answers while marked clears it and marks the sources pending, so the next plan sets them.
+func readSSHAllow(ctx context.Context, v installer.VM, m *installModel, p privateData, diags *diag.Diagnostics) {
 	if m.VM == nil || m.VM.SSHAllow.IsNull() {
 		return
 	}
 	a, err := v.SSHAllow(ctx)
+	if errors.Is(err, installer.ErrNoSSHAllow) {
+		// No update can set them on this OS: the mark, not pending, says so.
+		setSSHAllowUnsupported(ctx, p, m.VM.Version.ValueString(), diags)
+		setSSHAllowPending(ctx, p, false, diags)
+		return
+	}
+	if err == nil && sshAllowUnsupported(ctx, p) != "" {
+		setSSHAllowUnsupported(ctx, p, "", diags)
+		setSSHAllowPending(ctx, p, true, diags)
+	}
 	if err != nil {
 		diags.AddAttributeWarning(sshAllowPath, "Reading SSH's sources on the VM failed", installerDetail(err)+". ssh_allow is left as state has it.")
 		return

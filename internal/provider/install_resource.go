@@ -415,8 +415,10 @@ func (r *installResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 	case backupDue:
 		// The backup settings or the restore a create could not finish: an update runs them.
 		unknowns = []string{"status"}
-	case plan.VM != nil && !plan.VM.SSHAllow.IsNull() && sshAllowPending(ctx, resp.Private):
-		// SSH's sources a create recorded and could not set: an update sets them.
+	case plan.VM != nil && !plan.VM.SSHAllow.IsNull() && (sshAllowPending(ctx, resp.Private) || sshAllowRetry(ctx, resp.Private, &plan)):
+		// SSH's sources a create recorded and could not set, or marked unsupported on another
+		// release than the VM's now (an update that upgraded it stopped before them): an update
+		// sets them.
 		unknowns = []string{"status"}
 	}
 	if imported(&state) {
@@ -1169,6 +1171,7 @@ func (r *installResource) Update(ctx context.Context, req resource.UpdateRequest
 	sshWant, sshDue := sshAllowDue(ctx, req.Private, &plan, &state)
 	if plan.VM != nil && plan.VM.SSHAllow.IsNull() {
 		setSSHAllowPending(ctx, resp.Private, false, &resp.Diagnostics) // not managed any more
+		setSSHAllowUnsupported(ctx, resp.Private, "", &resp.Diagnostics)
 	}
 	// The response starts as the prior state (the framework's): an error before a step saves
 	// keeps state's numbers.

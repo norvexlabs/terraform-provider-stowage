@@ -8,8 +8,9 @@ follow [SemVer](https://semver.org/).
 ### Added
 
 - `stowage_vm_seed`'s `capabilities`: what the Stowage that built the seed's OS offers, as its
-  installer lists them (Stowage 0.58.0 or later; null before), for a root to test a name
-  (`ssh-allow`) rather than compare versions.
+  installer lists them (Stowage 0.58.0 or later; null before), for a root to test a name rather
+  than compare versions (`stowage_vm_install`'s `ssh_allow` needs no such test: the provider tests
+  the VM's verb itself).
 
 ### Changed
 
@@ -18,6 +19,12 @@ follow [SemVer](https://semver.org/).
   builds' built-in, RHEL 8), which never runs a known-hosts command, now works, without `KnownHostsCommand=none`;
   any other option ssh refuses stops the apply before a connection, with ssh's message and the
   fix. A `private_key_file` whose path holds a `%` or `$`, which ssh expands, is refused at plan.
+- `stowage_vm_install`'s `ssh_allow` on an OS built by Stowage before 0.50.0, which has no
+  `ssh-allow` verb, is no longer an error: the apply warns that SSH keeps the seed's sources, records
+  `ssh_allow` as configured, and sets it at the apply whose `version` leaves that release; plans in
+  between are no update and repeat the warning, and a refresh notices a rollback onto such an OS.
+  A root passes `ssh_allow` whatever the release.
+- `private_key_file`'s docs say a leading `~/` is the home directory (ssh expands it).
 
 ### Fixed
 

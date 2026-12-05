@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -158,14 +159,14 @@ func TestSSHAllowCreate(t *testing.T) {
 func TestSSHAllowCreateFails(t *testing.T) {
 	t.Parallel()
 	h, f := newVMHarness(t)
-	f.set("ssh-allow", reply{exit: 1, stderr: `Error: unknown command "ssh-allow" for "notes-stow"`})
+	f.set("ssh-allow", reply{exit: 1, stderr: "error: reading /etc/nftables.d/ssh.nft: input/output error"})
 	cfg := h.sshConfig("198.51.100.0/24")
 	p := h.plan(nil, cfg)
 	a := h.apply(nil, p.PlannedState, cfg)
 	if d := errorsOf(a.Diagnostics); d != "" {
 		t.Fatal(d)
 	}
-	if got := diagText(a.Diagnostics); !strings.Contains(got, "SSH's sources are not set on the VM") || !strings.Contains(got, "Stowage 0.50.0") {
+	if got := diagText(a.Diagnostics); !strings.Contains(got, "SSH's sources are not set on the VM") || !strings.Contains(got, "input/output error") {
 		t.Errorf("the warning: %s", got)
 	}
 	if got := sshAllowOf(t, h, a.NewState); !slices.Equal(got, []string{"198.51.100.0/24"}) {
@@ -306,22 +307,158 @@ func TestSSHAllowPending(t *testing.T) {
 	}
 }
 
-// TestSSHAllowOldStowage: an OS without the verb fails the apply naming the release needed.
-func TestSSHAllowOldStowage(t *testing.T) {
+// noVerb is the answer of an installer without the ssh-allow verb (an OS built by Stowage before
+// 0.50.0).
+var noVerb = reply{exit: 1, stderr: `Error: unknown command "ssh-allow" for "notes-stow"`}
+
+// unsupportedOf is the release the private state of d marks as without the verb; "" when none.
+func unsupportedOf(t *testing.T, h *harness, d *tfprotov6.DynamicValue) string {
+	t.Helper()
+	var p map[string]json.RawMessage
+	if b := h.privateOf(d); len(b) > 0 {
+		if err := json.Unmarshal(b, &p); err != nil {
+			t.Fatalf("private state %s: %v", b, err)
+		}
+	}
+	raw, ok := p[sshAllowUnsupportedKey]
+	if !ok {
+		return ""
+	}
+	var stored []byte // the framework keeps each value as base64 of its JSON
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		t.Fatalf("the mark %s: %v", raw, err)
+	}
+	var release string
+	if err := json.Unmarshal(stored, &release); err != nil {
+		t.Fatalf("the mark %s: %v", stored, err)
+	}
+	return release
+}
+
+// quietPlan fails the test unless the plan of cfg against state is no update (status known), its
+// diagnostics holding want ("" for none).
+func quietPlan(t *testing.T, h *harness, state *tfprotov6.DynamicValue, cfg tftypes.Value, want string) {
+	t.Helper()
+	p := h.plan(state, cfg)
+	got := diagText(p.Diagnostics)
+	if errorsOf(p.Diagnostics) != "" || !h.attrs(p.PlannedState)["status"].IsKnown() || (want == "") != (got == "") || !strings.Contains(got, want) {
+		t.Errorf("plan: %q, status %v; want no update and %q", got, h.attrs(p.PlannedState)["status"], want)
+	}
+}
+
+// TestSSHAllowUnsupportedCreate: an OS without the verb is no failure: the create warns, records
+// ssh_allow as configured and marks the release, and the next plan is no update, its warning
+// naming the upgrade.
+func TestSSHAllowUnsupportedCreate(t *testing.T) {
 	t.Parallel()
-	h, f, state := sshState(t, "198.51.100.0/24")
-	f.set("ssh-allow", reply{exit: 1, stderr: `Error: unknown command "ssh-allow" for "notes-stow"`})
-	a := h.update(state, h.sshConfig("203.0.113.0/24"))
-	if got := errorsOf(a.Diagnostics); !strings.Contains(got, "no ssh-allow verb") || !strings.Contains(got, "Stowage 0.50.0") {
-		t.Errorf("an old OS: %q", got)
+	h, f := newVMHarness(t)
+	f.set("ssh-allow", noVerb)
+	cfg := h.sshConfig("198.51.100.0/24")
+	a := h.apply(nil, h.plan(nil, cfg).PlannedState, cfg)
+	if got := diagText(a.Diagnostics); errorsOf(a.Diagnostics) != "" || !strings.Contains(got, "SSH's sources are the seed's, not ssh_allow") || !strings.Contains(got, "Stowage 0.50.0 or later") {
+		t.Fatalf("create: %s", got)
 	}
 	if got := sshAllowOf(t, h, a.NewState); !slices.Equal(got, []string{"198.51.100.0/24"}) {
 		t.Errorf("state %q", got)
 	}
-	// A refresh warns and keeps state's.
+	if got := unsupportedOf(t, h, a.NewState); got != "1.1.0" {
+		t.Errorf("mark %q", got)
+	}
+	if strings.Contains(string(h.privateOf(a.NewState)), sshAllowPendingKey) {
+		t.Errorf("pending kept: %s", h.privateOf(a.NewState))
+	}
+	quietPlan(t, h, a.NewState, cfg, "SSH's sources are the seed's, not ssh_allow")
+	// A refresh keeps the mark and state's, silently: the plan's warning says it.
+	f.reset()
+	r := h.read(a.NewState)
+	if len(r.Diagnostics) != 0 || unsupportedOf(t, h, r.NewState) != "1.1.0" || !slices.Equal(sshAllowOf(t, h, r.NewState), []string{"198.51.100.0/24"}) {
+		t.Errorf("refresh: %s, mark %q", diagText(r.Diagnostics), unsupportedOf(t, h, r.NewState))
+	}
+}
+
+// TestSSHAllowUnsupportedChange: changing ssh_allow on an OS without the verb tries it, warns and
+// records it; ssh_allow taken out clears the mark.
+func TestSSHAllowUnsupportedChange(t *testing.T) {
+	t.Parallel()
+	h, f := newVMHarness(t)
+	f.set("ssh-allow", noVerb)
+	state := h.create(h.sshConfig("198.51.100.0/24"))
+	f.reset()
+	cfg := h.sshConfig("203.0.113.0/24")
+	u := h.update(state, cfg)
+	if got := diagText(u.Diagnostics); errorsOf(u.Diagnostics) != "" || !strings.Contains(got, "SSH's sources are the seed's, not ssh_allow") {
+		t.Fatalf("update: %s", got)
+	}
+	if got := sshOps(f.ops()); !slices.Equal(got, []string{"ssh-allow"}) {
+		t.Errorf("ops %q", got)
+	}
+	if got := sshAllowOf(t, h, u.NewState); !slices.Equal(got, []string{"203.0.113.0/24"}) || unsupportedOf(t, h, u.NewState) != "1.1.0" {
+		t.Errorf("state %q, mark %q", got, unsupportedOf(t, h, u.NewState))
+	}
+	quietPlan(t, h, u.NewState, cfg, "SSH's sources are the seed's")
+	none := h.update(u.NewState, h.vmConfig("1.1.0", nil))
+	if d := errorsOf(none.Diagnostics); d != "" || unsupportedOf(t, h, none.NewState) != "" {
+		t.Errorf("taken out: %s, mark %q", d, unsupportedOf(t, h, none.NewState))
+	}
+}
+
+// TestSSHAllowUnsupportedUpgrade: a version leaving the marked release sets the sources after the
+// upgrade's reboot, when the new OS has the verb, and clears the mark.
+func TestSSHAllowUnsupportedUpgrade(t *testing.T) {
+	t.Parallel()
+	h, f := newVMHarness(t)
+	f.set("ssh-allow", noVerb)
+	state := h.create(h.sshConfig("198.51.100.0/24"))
+	f.reset()
+	f.set("ssh-allow", sshAnswer("cloud-config", "", "0.0.0.0/0", "::/0"))
+	f.set("ssh-allow-set", sshAnswer("set", sshPendingJSON, "198.51.100.0/24"))
+	f.set("ssh-allow-confirm", sshAnswer("set", "", "198.51.100.0/24"))
+	f.then("status", reply{stdout: vmStatusJSON("1.1.0", "boot-1", "")})
+	f.set("status", reply{stdout: vmStatusJSON("1.2.0", "boot-2", "")})
+	f.then("describe", reply{stdout: vmDescribe}, reply{stdout: describeOf("1.2.0", "")})
+	cfg := h.vmConfig("1.2.0", map[string]tftypes.Value{"vm": h.vmBlock("1.2.0", map[string]tftypes.Value{"ssh_allow": strSet("198.51.100.0/24")})})
+	p := h.plan(state, cfg)
+	if got := diagText(p.Diagnostics); errorsOf(p.Diagnostics) != "" || !strings.Contains(got, "SSH's sources set after the release change") {
+		t.Fatalf("plan: %s", got)
+	}
+	a := h.apply(state, p.PlannedState, cfg)
+	if d := errorsOf(a.Diagnostics); d != "" {
+		t.Fatal(d)
+	}
+	ops := f.ops()
+	if got := ops[len(ops)-3:]; !slices.Equal(got, []string{"ssh-allow", "ssh-allow-set", "ssh-allow-confirm"}) || slices.Index(ops, "upgrade") < 0 {
+		t.Errorf("ops %q: the sources are not set after the upgrade", ops)
+	}
+	if unsupportedOf(t, h, a.NewState) != "" {
+		t.Errorf("mark kept: %s", h.privateOf(a.NewState))
+	}
+}
+
+// TestSSHAllowUnsupportedRefresh: a refresh marks an OS that lost the verb (a rollback, a change
+// outside OpenTofu), and on one that answers while marked clears the mark and marks the sources
+// pending, so the next plan sets them.
+func TestSSHAllowUnsupportedRefresh(t *testing.T) {
+	t.Parallel()
+	h, f, state := sshState(t, "198.51.100.0/24")
+	cfg := h.sshConfig("198.51.100.0/24")
+	f.set("ssh-allow", noVerb)
+	h.keepPrivate(state, []byte(`{"`+sshAllowPendingKey+`":"dHJ1ZQ=="}`)) // pending: true
 	r := h.read(state)
-	if got := diagText(r.Diagnostics); errorsOf(r.Diagnostics) != "" || !strings.Contains(got, "Reading SSH's sources on the VM failed") {
-		t.Errorf("a refresh on an old OS: %s", got)
+	if len(r.Diagnostics) != 0 || unsupportedOf(t, h, r.NewState) != "1.1.0" || !slices.Equal(sshAllowOf(t, h, r.NewState), []string{"198.51.100.0/24"}) {
+		t.Fatalf("lost the verb: %s, mark %q", diagText(r.Diagnostics), unsupportedOf(t, h, r.NewState))
+	}
+	if strings.Contains(string(h.privateOf(r.NewState)), sshAllowPendingKey) {
+		t.Errorf("pending kept beside the mark: %s", h.privateOf(r.NewState))
+	}
+	quietPlan(t, h, r.NewState, cfg, "SSH's sources are the seed's")
+	f.set("ssh-allow", sshAnswer("cloud-config", "", "0.0.0.0/0", "::/0"))
+	back := h.read(r.NewState)
+	if unsupportedOf(t, h, back.NewState) != "" || !strings.Contains(string(h.privateOf(back.NewState)), sshAllowPendingKey) {
+		t.Fatalf("answers again: %s", h.privateOf(back.NewState))
+	}
+	p := h.plan(back.NewState, cfg)
+	if got := diagText(p.Diagnostics); h.attrs(p.PlannedState)["status"].IsKnown() || !strings.Contains(got, "SSH's sources not set yet") {
+		t.Errorf("the next plan: %s, status %v", got, h.attrs(p.PlannedState)["status"])
 	}
 }
 
@@ -372,7 +509,7 @@ func TestSSHAllowPendingAtSetRefused(t *testing.T) {
 func TestSSHAllowPendingCleared(t *testing.T) {
 	t.Parallel()
 	h, f := newVMHarness(t)
-	f.set("ssh-allow", reply{exit: 1, stderr: `Error: unknown command "ssh-allow" for "notes-stow"`})
+	f.set("ssh-allow", reply{exit: 1, stderr: "error: reading /etc/nftables.d/ssh.nft: input/output error"})
 	cfg := h.sshConfig("198.51.100.0/24")
 	a := h.apply(nil, h.plan(nil, cfg).PlannedState, cfg)
 	if d := errorsOf(a.Diagnostics); d != "" {
@@ -433,5 +570,88 @@ func TestSSHAllowPendingAfterAttachFails(t *testing.T) {
 	ops := f.ops()
 	if got := sshOps(ops); !slices.Equal(got, []string{"ssh-allow", "ssh-allow-set", "ssh-allow-confirm"}) || slices.Index(ops, "network") > slices.Index(ops, "ssh-allow") {
 		t.Errorf("the update: %q", ops)
+	}
+}
+
+// withMark is d's private state with the unsupported mark set to release, kept for d.
+func withMark(t *testing.T, h *harness, d *tfprotov6.DynamicValue, release string) {
+	t.Helper()
+	p := map[string][]byte{}
+	if b := h.privateOf(d); len(b) > 0 {
+		if err := json.Unmarshal(b, &p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p[sshAllowUnsupportedKey], _ = json.Marshal(release)
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.keepPrivate(d, b)
+}
+
+// upgradeTo12 sets f to answer an upgrade from 1.1.0 to 1.2.0; the config of it with ssh_allow.
+func upgradeTo12(h *harness, f *vmFake, sources ...string) tftypes.Value {
+	f.then("status", reply{stdout: vmStatusJSON("1.1.0", "boot-1", "")})
+	f.set("status", reply{stdout: vmStatusJSON("1.2.0", "boot-2", "")})
+	f.then("describe", reply{stdout: vmDescribe}, reply{stdout: describeOf("1.2.0", "")})
+	return h.vmConfig("1.2.0", map[string]tftypes.Value{"vm": h.vmBlock("1.2.0", map[string]tftypes.Value{"ssh_allow": strSet(sources...)})})
+}
+
+// TestSSHAllowUnsupportedUpgradeStillOld: an upgrade onto another release without the verb warns
+// again and moves the mark to it.
+func TestSSHAllowUnsupportedUpgradeStillOld(t *testing.T) {
+	t.Parallel()
+	h, f := newVMHarness(t)
+	f.set("ssh-allow", noVerb)
+	state := h.create(h.sshConfig("198.51.100.0/24"))
+	f.reset()
+	cfg := upgradeTo12(h, f, "198.51.100.0/24")
+	a := h.update(state, cfg)
+	if got := diagText(a.Diagnostics); errorsOf(a.Diagnostics) != "" || !strings.Contains(got, "release 1.2.0") {
+		t.Fatalf("upgrade: %s", got)
+	}
+	if got := unsupportedOf(t, h, a.NewState); got != "1.2.0" {
+		t.Errorf("mark %q", got)
+	}
+	quietPlan(t, h, a.NewState, cfg, "SSH's sources are the seed's")
+}
+
+// TestSSHAllowRollbackOntoOldOS: a release change onto an OS without the verb, never marked,
+// reads the sources after the reboot and marks it in the same apply.
+func TestSSHAllowRollbackOntoOldOS(t *testing.T) {
+	t.Parallel()
+	h, f, state := sshState(t, "198.51.100.0/24")
+	f.set("ssh-allow", noVerb)
+	cfg := upgradeTo12(h, f, "198.51.100.0/24")
+	a := h.update(state, cfg)
+	if got := diagText(a.Diagnostics); errorsOf(a.Diagnostics) != "" || !strings.Contains(got, "SSH's sources are the seed's, not ssh_allow") {
+		t.Fatalf("release change: %s", got)
+	}
+	if got := unsupportedOf(t, h, a.NewState); got != "1.2.0" {
+		t.Errorf("mark %q", got)
+	}
+}
+
+// TestSSHAllowUnsupportedPlans: the plan's warning per case — version unknown, ssh_allow changed
+// on the marked release, and a mark left on an older release than state's (an update that
+// upgraded the VM stopped before the sources), which plans an update.
+func TestSSHAllowUnsupportedPlans(t *testing.T) {
+	t.Parallel()
+	h, f := newVMHarness(t)
+	f.set("ssh-allow", noVerb)
+	state := h.create(h.sshConfig("198.51.100.0/24"))
+	unknownVersion := h.vmConfig("1.1.0", map[string]tftypes.Value{"vm": h.vmBlock("1.1.0", map[string]tftypes.Value{
+		"version": tftypes.NewValue(tftypes.String, tftypes.UnknownValue), "ssh_allow": strSet("198.51.100.0/24")})})
+	if got := diagText(h.plan(state, unknownVersion).Diagnostics); !strings.Contains(got, "may be set after the release change") {
+		t.Errorf("version unknown: %s", got)
+	}
+	if got := diagText(h.plan(state, h.sshConfig("203.0.113.0/24")).Diagnostics); !strings.Contains(got, "tries the changed ssh_allow on it again") {
+		t.Errorf("ssh_allow changed: %s", got)
+	}
+	withMark(t, h, state, "1.0.0")
+	p := h.plan(state, h.sshConfig("198.51.100.0/24"))
+	if got := diagText(p.Diagnostics); h.attrs(p.PlannedState)["status"].IsKnown() || !strings.Contains(got, "SSH's sources set after the release change") {
+		t.Errorf("a mark on an older release: %s, status %v", got, h.attrs(p.PlannedState)["status"])
 	}
 }
