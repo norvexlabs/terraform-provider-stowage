@@ -184,7 +184,8 @@ func TestSeedRefusals(t *testing.T) {
 			t.Errorf("disk_dir %q: %s", d, got)
 		}
 	}
-	if got := errorsOf(s.validate(s.config(map[string]tftypes.Value{"tls": str("byo"), "await_secrets": boolean(true)}))); !strings.Contains(got, "await_secrets with tls byo") {
+	// A restore of a byo install: the awaited export brings the certificate (Stowage 0.59.0 or later).
+	if got := errorsOf(s.validate(s.config(map[string]tftypes.Value{"tls": str("byo"), "await_secrets": boolean(true)}))); got != "" {
 		t.Errorf("byo with await_secrets: %s", got)
 	}
 	s.fake.set("install", reply{exit: 3, stdout: `{"format":1,"refused":{"reason":"API_KEY: a seed carries no secret input and no TLS material; they go after the boot, over SSH"}}`,
@@ -240,6 +241,26 @@ func TestSeedLoginIsTheInstallerRegistrys(t *testing.T) {
 		if seed.argv[6] != c.wantHost || seed.argv[7] != c.wantUser || (c.wantUser == "") == strings.Contains(string(seed.stdin), secretVal) {
 			t.Errorf("%s: login %q %q", name, seed.argv[6], seed.argv[7])
 		}
+	}
+}
+
+// A byo install made again: tls byo and await_secrets reach `vm seed` together, and an older
+// installer's refusal of them is the apply's error.
+func TestSeedByoAwaitingItsSecrets(t *testing.T) {
+	t.Parallel()
+	s := newSeedHarness(t, nil)
+	cfg := map[string]tftypes.Value{"tls": str("byo"), "await_secrets": boolean(true)}
+	if d := errorsOf(s.create(s.config(cfg)).Diagnostics); d != "" {
+		t.Fatal(d)
+	}
+	argv := s.fake.callsOf("install")[0].argv
+	if !slices.Contains(argv, "--await-secrets") || !slices.Contains(argv, "--tls=byo") {
+		t.Errorf("seed argv %q", argv)
+	}
+	s.fake.set("install", reply{exit: 3, stdout: `{"format":1,"refused":{"reason":"--await-secrets and --tls byo: the first install waits for one of them over SSH"}}`,
+		stderr: "error: --await-secrets and --tls byo: the first install waits for one of them over SSH\n"})
+	if got := errorsOf(s.create(s.config(cfg)).Diagnostics); !strings.Contains(got, "--await-secrets and --tls byo") {
+		t.Errorf("an older installer's refusal: %s", got)
 	}
 }
 

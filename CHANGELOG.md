@@ -3,6 +3,16 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
+## [0.15.0]
+
+### Changed
+
+- `stowage_vm_seed` takes `await_secrets` with `tls = "byo"`: a `byo` install made again from its
+  secrets export, which brings the certificate, its key and CA. The export must come from an
+  install of a release built with Stowage 0.59.0 or later, and the seeding release too (an older
+  installer refuses the seed); a new install's secrets file or an older export holds no
+  certificate, and the first install refuses it. The plan no longer refuses them together.
+
 ## [0.14.0] - 2026-12-05
 
 ### Added
