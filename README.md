@@ -22,13 +22,16 @@ the installer's machine interface (`describe --json`, `status --json`, the verbs
 and exit status): it decides nothing the installer does not decide, orders no version and keeps no
 copy of a rule.
 
-## Its place in the stack
+## The stack, end to end
 
-The provider is the declaring layer: it makes a Stowage install an OpenTofu resource beside the
-VM, cloud or cluster it runs on. It fetches the release's installer, checks its signature, runs
-`<short>-stow` on the target (locally, or over SSH with the host key pinned) and reads its
-`--json`. It is used alone in any OpenTofu root, or through terraform-stowage-vm's modules. The
-whole stack, Stowage to stowage-deploy, is drawn in [Stowage's README](https://github.com/norvexlabs/stowage#the-stack-end-to-end).
+<p align="center"><a href="https://github.com/norvexlabs/stowage"><img src="docs/img/stack-1.svg" alt="1. Stowage, package and run: builds a product once, signs it and publishes it; its installer runs it on Docker, Kubernetes or a VM, and keeps caring for it" width="210"></a><a href="https://github.com/norvexlabs/terraform-provider-stowage"><img src="docs/img/stack-2.svg" alt="2. OpenTofu provider, declare it (you are here): makes an install part of your infrastructure code, beside the machine or cluster it runs on" width="210"></a><a href="https://github.com/norvexlabs/terraform-stowage-vm"><img src="docs/img/stack-3.svg" alt="3. VM module, one machine: turns a product into one ready VM on a cloud, written once for every product and every cloud" width="210"></a><a href="https://github.com/norvexlabs/stowage-deploy"><img src="docs/img/stack-4.svg" alt="4. stowage-deploy, whole stacks: deploys several products together from one command, then backs them up, upgrades and restores them" width="172"></a><br><sub>Each box links to its project. Use only what you need: each project works alone, on top of the ones before it.</sub></p>
+
+**The OpenTofu provider is the declaring layer.** It makes a Stowage product's install an
+OpenTofu resource (`stowage_docker_install`, `stowage_kubernetes_install`, `stowage_vm_install`)
+beside the VM, cloud or cluster it runs on. It fetches the release's installer, checks its
+signature, runs `<short>-stow` on the target (locally, or over SSH with the host key pinned) and
+reads its `--json`: it decides nothing the installer does not. It is used alone in any OpenTofu
+root, or through terraform-stowage-vm's modules.
 
 **Status: beta** (0.13.0 released on GitHub, signed; 0.14.0 in progress; not in a registry yet). The
 schema and behaviour may still change before 1.0, each change named in [CHANGELOG.md](CHANGELOG.md).
