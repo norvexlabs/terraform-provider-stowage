@@ -403,7 +403,10 @@ A lost VM is made again in one apply from its `secrets export` and a backup:
   data**: it runs only while the install awaits its data — `status --json` `restore_awaited`
   (from Stowage 0.48.0 every install made by `--secrets` whose release runs backups or whose
   hook is given the export's provision values; before, only the latter) or `volumes_split` — read right before it; else it is dropped with a warning
-  (`Not restored: the install does not await its data`). Before its install, a create given `secrets_wo` reads the VM's `status --json`: while a first
+  (`Not restored: the install does not await its data`). From Stowage 0.59.2 an install made by `--secrets` that awaits its data
+  starts without waiting for its stack to be ready (a service whose readiness hangs on the data
+  the backup holds no longer fails the create's install); the restore brings the stack up and
+  waits for it, and fails when it does not become ready (an error, the restore kept pending and run again, as below, only while the install still awaits its data). From 0.59.2 too, its health gate, on a boot not on trial, reports `healthy` without judging the readiness of an install that awaits its data, so the boot settles (`boot_settled`, which an update's first read of the VM waits for) without waiting on that readiness; a boot on trial (an upgrade's) is judged as ever, which is why the provider runs a pending restore before an upgrade (below). Before its install, a create given `secrets_wo` reads the VM's `status --json`: while a first
   install runs on (`installing`), it stops (`The first install is still running`: apply again once
   it ended; one cut by a timeout stays marked, and `sudo <short>-stow install` over SSH finishes it;
   only an install whose `.env` is written reports `installing`);
@@ -432,11 +435,20 @@ A lost VM is made again in one apply from its `secrets export` and a backup:
   backup.
 - **A step that fails** in the create is a warning, not an error (an error would taint the
   install, whose replacement is a destroy): the install is recorded, the steps left are kept in
-  the resource's private state, and the next plan shows an update (`status` unknown) that runs
+  the resource's private state, and the next plan shows an update (`status` unknown; with the settings pending, the `backup` attributes the install fills — `retention_days`, `schedule`, `profile`, `locked` — unknown when the configuration leaves them out) that runs
   them again — the settings, then the restore — with the configuration's values then, so a wrong
   `object` or identity is fixed in between (`restore_identity_wo` missing then is refused at
   plan). The restore again passes the same check right before it: one cut short may have
-  finished on the target, and is then dropped, never run over data since. In an update, a step
+  finished on the target, and is then dropped, never run over data since. **A pending restore
+  runs before the rest of the update**: when the update also upgrades, rolls back or attaches NICs a create could not attach, the restore
+  runs right after the running release's re-run (the inputs it changes) and before that step,
+  after the backup settings due (left pending, or changed by the plan: the restore reads the
+  destination they give), as in the create; a rotation (`secret_rotations`) always
+  after it; a restore that fails stops the update there, nothing after it run (the next plan shows
+  the change again). The order holds with every Stowage version: `restore` refuses a backup not
+  taken from the release the install runs, so it loads the old machine's backup into the release
+  that took it, before the release changes, and an upgrade's boot is judged on trial, where a
+  stack whose readiness needs its data would fail and go back. In an update, a step
   that fails is an error, still kept; settings it could not set keep state's, so the next plan
   shows the change again. A pending restore taken out of the configuration is dropped, nothing
   read. Once the restore succeeded it never runs again: a later change of `restore` is recorded

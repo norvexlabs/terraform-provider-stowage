@@ -1347,7 +1347,9 @@ func (r *installResource) updateVM(ctx context.Context, req resource.UpdateReque
 		return
 	}
 	save := func(m *installModel) bool {
-		resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
+		held := *m
+		r.heldBackup(&held, plan, state, &resp.Diagnostics)
+		resp.Diagnostics.Append(resp.State.Set(ctx, &held)...)
 		return !resp.Diagnostics.HasError()
 	}
 	p := r.vmPrepare(ctx, plan, state, secrets, false, &resp.Diagnostics)
@@ -1428,12 +1430,15 @@ func (r *installResource) updateVM(ctx context.Context, req resource.UpdateReque
 			addInstallerError(&resp.Diagnostics, "Reconfiguring the VM", err)
 			return
 		}
-		if step != stay {
+		if step != stay || len(attach) > 0 {
+			// Saved before the restore and the release step or the NICs' reboot, any of which may
+			// fail: the NICs not attached yet as state had them.
 			p := u.partial(ctx, now)
 			if resp.Diagnostics.HasError() {
 				return
 			}
 			p.VM = withKeys(*p.VM, own, seed)
+			p.VM.Interfaces = notAttached(plan.VM.Interfaces, state.VM.Interfaces, attach)
 			p.VM.Version = state.VM.Version
 			r.vmFill(p, state)
 			applyVMStatus(p, st, false)
@@ -1442,6 +1447,17 @@ func (r *installResource) updateVM(ctx context.Context, req resource.UpdateReque
 				return
 			}
 			was = *p
+		}
+	}
+	// The restore a create left pending, before the release step or the NICs' reboot: restore
+	// refuses a backup not taken from the release the install runs, and an upgrade's boot, on
+	// trial, would go back on a stack whose readiness needs its data. The re-run's state is
+	// saved before (partial); a re-run alone leaves the restore to the update's backup step,
+	// after the final state is saved.
+	if step != stay || len(attach) > 0 {
+		held := was
+		if !r.restoreFirst(ctx, resp.Private, &held, plan, state, &resp.State, &resp.Diagnostics) {
+			return
 		}
 	}
 	final := *plan

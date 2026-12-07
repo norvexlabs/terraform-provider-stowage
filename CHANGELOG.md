@@ -3,6 +3,24 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
+## [0.15.1]
+
+### Fixed
+
+- A restore a create left pending (it failed, or was cut) now runs before the rest of an update
+  that also upgrades, rolls back or, on a VM, attaches NICs: right after the running release's
+  re-run, after the backup settings left pending or changed by the plan (the restore reads the
+  destination they give), and before that step; a rotation runs after it, as before. A step that
+  fails again stops the update there. Before, an apply that both retried the restore
+  and bumped the version upgraded first, then restored the old machine's backup into the new
+  release, which `restore` refuses for a backup not taken from the release the install runs (and,
+  on a VM, the upgrade's boot on trial could go back on a stack whose readiness needs its data).
+  The order is right with every Stowage version. From Stowage 0.59.2, an install made from a
+  secrets export does not wait for its stack to be ready; its restore does.
+- An update that sets backup settings a create could not set no longer fails with an inconsistent
+  result: its plan shows the settings the install fills (`retention_days`, `schedule`, `profile`,
+  `locked`) unknown when the configuration leaves them out, and the apply saves the install's.
+
 ## [0.15.0] - 2026-12-06
 
 ### Changed

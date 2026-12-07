@@ -3,6 +3,9 @@ package provider
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +18,9 @@ import (
 
 	"github.com/norvexlabs/terraform-provider-stowage/internal/installer"
 )
+
+// unsetSettingsJSON is the settings of an install whose settings were never set.
+const unsetSettingsJSON = `{"configured":false,"destination":"","rclone_config_set":false,"recipients":[],"retention_days":7,"schedule":"weekly","profile":"full","locked":false,"profiles":["full"]}`
 
 const backupSettingsJSON = `{"configured":true,"destination":"dav:backups","rclone_config_set":true,"rclone_config_from":"operator",` +
 	`"recipients":["age1ops"],"retention_days":30,"schedule":"daily","profile":"full","locked":false,"profiles":["full"]}`
@@ -849,5 +855,344 @@ func TestBackupAddedByAnUpdate(t *testing.T) {
 	a := h.apply(state, p.PlannedState, config)
 	if d := errorsOf(a.Diagnostics); d != "" || !h.backupAttr(t, a.NewState, "retention_days").Equal(num(30)) {
 		t.Fatalf("%s %v", d, h.backupAttr(t, a.NewState, "retention_days"))
+	}
+}
+
+// A restore a create left pending runs before an update's release step: restore refuses a backup
+// not taken from the release the install runs. One that fails stops the update before the
+// upgrade, the restore still pending.
+func TestPendingRestoreRunsBeforeTheUpgrade(t *testing.T) {
+	t.Parallel()
+	h := madeAgainHarness(t)
+	h.fake.set("backup", reply{stdout: backupSettingsJSON})
+	h.fake.then("restore", reply{exit: 1, stderr: "the restore's job was cut\n"})
+	h.fake.set("restore", reply{})
+	config := h.madeAgain(nil)
+	a := h.apply(nil, h.plan(nil, config).PlannedState, config)
+	if errorsOf(a.Diagnostics) != "" || !bytes.Contains(h.privateOf(a.NewState), []byte(backupPendingKey)) {
+		t.Fatalf("create: %s", diagText(a.Diagnostics))
+	}
+	state := a.NewState
+	upgraded := h.madeAgain(map[string]tftypes.Value{"installer": str(image2)})
+
+	// The restore fails again: no upgrade, the restore still pending.
+	h.fake.reset()
+	h.fake.set("describe", reply{stdout: describe2})
+	h.fake.then("restore", reply{exit: 1, stderr: "the restore's job was cut\n"})
+	u := h.update(state, upgraded)
+	if !strings.Contains(errorsOf(u.Diagnostics), "Restoring notes-full-x.pgdump.age failed") || slices.Contains(h.fake.ops(), "upgrade") ||
+		!bytes.Contains(h.privateOf(u.NewState), []byte(backupPendingKey)) {
+		t.Fatalf("a restore that fails: %s, calls %q", diagText(u.Diagnostics), h.fake.ops())
+	}
+
+	h.fake.reset()
+	h.fake.set("describe", reply{stdout: describe2})
+	h.fake.then("status", reply{stdout: awaitingStatus(h)}, reply{stdout: awaitingStatus(h)})
+	h.fake.set("status", reply{stdout: status2})
+	u = h.update(state, upgraded)
+	if d := errorsOf(u.Diagnostics); d != "" {
+		t.Fatal(d)
+	}
+	if got := h.fake.ops(); !slices.Equal(got, []string{"status", "kept-describe", "fetch", "describe", "status", "restore", "upgrade", "status"}) {
+		t.Fatalf("calls %q: the restore, then the upgrade", got)
+	}
+	if bytes.Contains(h.privateOf(u.NewState), []byte(backupPendingKey)) || asString(t, h.attrs(u.NewState)["version"]) != "2.0.0" {
+		t.Fatalf("after the update: %v, private %q", h.attrs(u.NewState), h.privateOf(u.NewState))
+	}
+}
+
+// On a VM, the same: the restore a create left pending runs before the upgrade.
+func TestVMPendingRestoreRunsBeforeTheUpgrade(t *testing.T) {
+	t.Parallel()
+	h, f := newVMHarness(t)
+	awaiting := vmStatusJSON("1.1.0", "boot-1", `,"restore_awaited":true`)
+	f.then("status", reply{stdout: awaitingSecrets()}, reply{stdout: awaitingSecrets()})
+	f.set("status", reply{stdout: awaiting})
+	f.set("backup", reply{stdout: backupSettingsJSON})
+	f.set("restore", reply{exit: 1, stderr: "the restore's job was cut\n"})
+	vals := map[string]tftypes.Value{
+		"secrets_wo":          str(exportFile),
+		"backup":              h.backupValue(map[string]tftypes.Value{"destination": str("dav:backups"), "recipients": strList("age1ops")}),
+		"restore":             h.restoreValue("notes-full-x.pgdump.age"),
+		"restore_identity_wo": str("AGE-SECRET-KEY-" + secretVal),
+	}
+	config := h.vmConfig("1.1.0", vals)
+	a := h.apply(nil, h.plan(nil, config).PlannedState, config)
+	if errorsOf(a.Diagnostics) != "" || !bytes.Contains(h.privateOf(a.NewState), []byte(backupPendingKey)) {
+		t.Fatalf("create: %s", diagText(a.Diagnostics))
+	}
+	f.reset()
+	f.set("restore", reply{})
+	f.then("status", reply{stdout: awaiting}, reply{stdout: awaiting})
+	f.set("status", reply{stdout: vmStatusJSON("1.2.0", "boot-2", "")})
+	f.then("describe", reply{stdout: vmDescribe}, reply{stdout: describeOf("1.2.0", "")})
+	u := h.update(a.NewState, h.vmConfig("1.2.0", vals))
+	if d := errorsOf(u.Diagnostics); d != "" {
+		t.Fatal(d)
+	}
+	ops := f.ops()
+	if r, up := slices.Index(ops, "restore"), slices.Index(ops, "upgrade"); r < 0 || up < 0 || r > up || len(f.callsOf("restore")) != 1 {
+		t.Fatalf("calls %q: the restore, then the upgrade", ops)
+	}
+	if bytes.Contains(h.privateOf(u.NewState), []byte(backupPendingKey)) || vmAttr(t, h, u.NewState, "version") != "1.2.0" {
+		t.Fatalf("after the update: %v, private %q", h.attrs(u.NewState), h.privateOf(u.NewState))
+	}
+}
+
+// Before a release step, a pending restore runs after the backup settings due, as in a create:
+// the settings a create left pending (one that fails stops the update, both steps still
+// pending), or the plan's new settings, whose destination the restore reads; they are not set
+// again after the release. A rotation runs after a pending restore.
+func TestPendingRestoreKeepsTheSettingsAndPrecedesRotations(t *testing.T) {
+	t.Parallel()
+	h := madeAgainHarness(t)
+	h.fake.set("backup", reply{exit: 1, stderr: "rclone: the destination does not answer\n"})
+	h.fake.set("restore", reply{exit: 1, stderr: "the restore's job was cut\n"})
+	config := h.madeAgain(nil)
+	a := h.apply(nil, h.plan(nil, config).PlannedState, config)
+	both := base64.StdEncoding.EncodeToString([]byte(`{"config":true,"restore":true}`))
+	if errorsOf(a.Diagnostics) != "" || !strings.Contains(string(h.privateOf(a.NewState)), both) {
+		t.Fatalf("create: %s %q", diagText(a.Diagnostics), h.privateOf(a.NewState))
+	}
+	upgraded := h.madeAgain(map[string]tftypes.Value{"installer": str(image2)})
+	h.fake.reset()
+	h.fake.set("describe", reply{stdout: describe2})
+	u := h.update(a.NewState, upgraded)
+	if got := h.fake.ops(); !slices.Equal(got, []string{"status", "kept-describe", "fetch", "describe", "backup"}) ||
+		!strings.Contains(errorsOf(u.Diagnostics), "Setting the backup settings failed") {
+		t.Fatalf("calls %q: the settings first, failing: %s", got, diagText(u.Diagnostics))
+	}
+	if !strings.Contains(string(h.privateOf(u.NewState)), both) {
+		t.Fatalf("pending after the settings that failed: %q", h.privateOf(u.NewState))
+	}
+
+	// The settings set, the restore, then the upgrade; the settings not set again.
+	h.fake.reset()
+	h.fake.set("describe", reply{stdout: describe2})
+	h.fake.set("backup", reply{stdout: backupSettingsJSON})
+	h.fake.set("restore", reply{})
+	h.fake.then("status", reply{stdout: awaitingStatus(h)}, reply{stdout: awaitingStatus(h)})
+	h.fake.set("status", reply{stdout: status2})
+	u = h.update(a.NewState, upgraded)
+	if d := errorsOf(u.Diagnostics); d != "" {
+		t.Fatal(d)
+	}
+	if got := h.fake.ops(); !slices.Equal(got, []string{"status", "kept-describe", "fetch", "describe", "backup", "status", "restore", "upgrade", "status"}) {
+		t.Fatalf("calls %q: the settings, the restore, then the upgrade", got)
+	}
+	if bytes.Contains(h.privateOf(u.NewState), []byte(backupPendingKey)) || asString(t, h.backupAttr(t, u.NewState, "schedule")) != "daily" {
+		t.Fatalf("after the update: %v, private %q", h.attrs(u.NewState)["backup"], h.privateOf(u.NewState))
+	}
+
+	// A rotation, with a restore pending: the restore first.
+	hr := madeAgainHarness(t)
+	hr.fake.set("describe", reply{stdout: describeRot})
+	hr.fake.set("kept-describe", reply{stdout: describeRot})
+	hr.fake.set("secrets", reply{})
+	hr.fake.set("backup", reply{stdout: backupSettingsJSON})
+	hr.fake.then("restore", reply{exit: 1, stderr: "the restore's job was cut\n"})
+	hr.fake.set("restore", reply{})
+	config = hr.madeAgain(map[string]tftypes.Value{"secret_rotations": numMap(map[string]int64{"SESSION_SECRET": 1})})
+	a = hr.apply(nil, hr.plan(nil, config).PlannedState, config)
+	if errorsOf(a.Diagnostics) != "" || !bytes.Contains(hr.privateOf(a.NewState), []byte(backupPendingKey)) {
+		t.Fatalf("create: %s", diagText(a.Diagnostics))
+	}
+	hr.fake.reset()
+	u = hr.update(a.NewState, hr.madeAgain(map[string]tftypes.Value{"secret_rotations": numMap(map[string]int64{"SESSION_SECRET": 2})}))
+	if d := errorsOf(u.Diagnostics); d != "" {
+		t.Fatal(d)
+	}
+	if got := hr.fake.ops(); !slices.Equal(got, []string{"status", "restore", "kept-describe", "secrets"}) {
+		t.Fatalf("calls %q: the restore, then the rotation", got)
+	}
+}
+
+// On a VM, a restore a create left pending runs before the reboot that names NICs the create
+// could not attach, after the re-run, whose state is saved first: a restore that fails leaves the
+// re-run's inputs in state, and the restore and the NICs pending.
+func TestVMPendingRestoreRunsBeforeTheNICs(t *testing.T) {
+	t.Parallel()
+	vmCreate := func(t *testing.T, settingsFail bool) (*harness, *vmFake, *tfprotov6.DynamicValue, func(map[string]tftypes.Value) tftypes.Value) {
+		h, f := newVMHarness(t)
+		f.then("status", reply{stdout: awaitingSecrets()}, reply{stdout: awaitingSecrets()})
+		f.set("status", reply{stdout: vmStatusJSON("1.1.0", "boot-1", `,"restore_awaited":true`)})
+		if settingsFail {
+			f.then("backup", reply{exit: 1, stderr: "rclone: the destination does not answer\n"})
+		}
+		f.set("backup", reply{stdout: backupSettingsJSON})
+		f.set("restore", reply{exit: 1, stderr: "the restore's job was cut\n"})
+		f.then("network", reply{exit: 1, stderr: "the NIC is not there"})
+		edge := nicsValue(h, map[string]tftypes.Value{"edge": nicValue(h, "02:00:00:00:00:02", "static", "192.0.2.20/24")})
+		config := func(extra map[string]tftypes.Value) tftypes.Value {
+			vals := map[string]tftypes.Value{
+				"secrets_wo":          str(exportFile),
+				"backup":              h.backupValue(map[string]tftypes.Value{"destination": str("dav:backups"), "recipients": strList("age1ops")}),
+				"restore":             h.restoreValue("notes-full-x.pgdump.age"),
+				"restore_identity_wo": str("AGE-SECRET-KEY-" + secretVal),
+				"vm":                  h.vmBlock("1.1.0", map[string]tftypes.Value{"interfaces": edge}),
+			}
+			maps.Copy(vals, extra)
+			return h.vmConfig("1.1.0", vals)
+		}
+		a := h.apply(nil, h.plan(nil, config(nil)).PlannedState, config(nil))
+		if errorsOf(a.Diagnostics) != "" || !bytes.Contains(h.privateOf(a.NewState), []byte(backupPendingKey)) || !bytes.Contains(h.privateOf(a.NewState), []byte(pendingKey)) {
+			t.Fatalf("create: %s %q", diagText(a.Diagnostics), h.privateOf(a.NewState))
+		}
+		f.reset()
+		return h, f, a.NewState, config
+	}
+	awaiting := vmStatusJSON("1.1.0", "boot-1", `,"restore_awaited":true`)
+
+	h, f, state, config := vmCreate(t, false)
+	f.set("restore", reply{})
+	f.set("network", reply{})
+	f.set("reboot", reply{exit: 255, stderr: "Connection closed by remote host"})
+	f.then("status", reply{stdout: awaiting}, reply{stdout: awaiting}, reply{stdout: vmStatusJSON("1.1.0", "boot-1", "")})
+	f.set("status", reply{stdout: vmStatusJSON("1.1.0", "boot-2", "")})
+	u := h.update(state, config(nil))
+	ops := f.ops()
+	if r, n := slices.Index(ops, "restore"), slices.Index(ops, "network"); r < 0 || n < 0 || r > n || len(f.callsOf("restore")) != 1 || errorsOf(u.Diagnostics) != "" {
+		t.Fatalf("calls %q: the restore once, then the NICs: %s", ops, diagText(u.Diagnostics))
+	}
+	if bytes.Contains(h.privateOf(u.NewState), []byte(backupPendingKey)) || bytes.Contains(h.privateOf(u.NewState), []byte(pendingKey)) {
+		t.Fatalf("pending after the update: %q", h.privateOf(u.NewState))
+	}
+
+	// With a re-run, and a restore that fails: the re-run's state saved, nothing attached.
+	h, f, state, config = vmCreate(t, false)
+	f.then("status", reply{stdout: awaiting}, reply{stdout: awaiting})
+	u = h.update(state, config(map[string]tftypes.Value{"inputs": strMap(map[string]string{"ADMIN_EMAIL": "new@example.com"})}))
+	if ops := f.ops(); !strings.Contains(errorsOf(u.Diagnostics), "Restoring notes-full-x.pgdump.age failed") || slices.Contains(ops, "network") || !slices.Contains(ops, "install") {
+		t.Fatalf("calls %q: %s", ops, diagText(u.Diagnostics))
+	}
+	if got := inputsOf(t, h, u.NewState); got["ADMIN_EMAIL"] != "new@example.com" {
+		t.Fatalf("the re-run's inputs are not saved: %v", got)
+	}
+	if !bytes.Contains(h.privateOf(u.NewState), []byte(backupPendingKey)) || !bytes.Contains(h.privateOf(u.NewState), []byte(pendingKey)) {
+		t.Fatalf("not pending after the restore that failed: %q", h.privateOf(u.NewState))
+	}
+
+	// The settings pending too: set before the restore, saved (no unknown value) when it fails.
+	h, f, state, config = vmCreate(t, true)
+	f.then("status", reply{stdout: awaiting}, reply{stdout: awaiting})
+	u = h.update(state, config(map[string]tftypes.Value{"inputs": strMap(map[string]string{"ADMIN_EMAIL": "new@example.com"})}))
+	if ops := f.ops(); !strings.Contains(errorsOf(u.Diagnostics), "Restoring notes-full-x.pgdump.age failed") || slices.Contains(ops, "network") ||
+		slices.Index(ops, "install") > slices.Index(ops, "backup") || slices.Index(ops, "backup") > slices.Index(ops, "restore") {
+		t.Fatalf("calls %q: %s", ops, diagText(u.Diagnostics))
+	}
+	if asString(t, h.backupAttr(t, u.NewState, "schedule")) != "daily" || inputsOf(t, h, u.NewState)["ADMIN_EMAIL"] != "new@example.com" {
+		t.Fatalf("saved: %v %v", h.attrs(u.NewState)["backup"], h.attrs(u.NewState)["inputs"])
+	}
+}
+
+// A create whose backup settings failed: the update that sets them saves the install's answer
+// for the computed settings (planned unknown), and the restore after them.
+func TestPendingSettingsAreSetByAnUpdate(t *testing.T) {
+	t.Parallel()
+	h := madeAgainHarness(t)
+	h.fake.then("backup", reply{exit: 1, stderr: "rclone: the destination does not answer\n"})
+	h.fake.set("backup", reply{stdout: backupSettingsJSON})
+	h.fake.set("restore", reply{})
+	config := h.madeAgain(nil)
+	a := h.apply(nil, h.plan(nil, config).PlannedState, config)
+	if errorsOf(a.Diagnostics) != "" || len(h.fake.callsOf("restore")) != 0 {
+		t.Fatalf("create: %s %q", diagText(a.Diagnostics), h.fake.ops())
+	}
+	// A refresh reads the install's settings, never set: its defaults.
+	h.fake.then("backup", reply{stdout: unsetSettingsJSON})
+	r := h.read(a.NewState)
+	if d := errorsOf(r.Diagnostics); d != "" || asString(t, h.backupAttr(t, r.NewState, "schedule")) != "weekly" {
+		t.Fatalf("refresh: %s %v", d, h.attrs(r.NewState)["backup"])
+	}
+	h.fake.reset()
+	u := h.update(r.NewState, config)
+	if d := errorsOf(u.Diagnostics); d != "" {
+		t.Fatal(d)
+	}
+	if got := h.fake.ops(); !slices.Equal(got, []string{"backup", "status", "restore"}) || asString(t, h.backupAttr(t, u.NewState, "schedule")) != "daily" {
+		t.Fatalf("calls %q, backup %v", got, h.attrs(u.NewState)["backup"])
+	}
+}
+
+// A pending restore with a changed destination and a version bump: the new destination is set
+// before the restore, which reads it, then the upgrade; nothing set after it.
+func TestPendingRestoreReadsTheNewDestination(t *testing.T) {
+	t.Parallel()
+	h := madeAgainHarness(t)
+	h.fake.set("backup", reply{stdout: backupSettingsJSON})
+	h.fake.then("restore", reply{exit: 1, stderr: "error: notes-full-x.pgdump.age is not in dav:backups\n"})
+	h.fake.set("restore", reply{})
+	config := h.madeAgain(nil)
+	a := h.apply(nil, h.plan(nil, config).PlannedState, config)
+	if errorsOf(a.Diagnostics) != "" || !bytes.Contains(h.privateOf(a.NewState), []byte(backupPendingKey)) {
+		t.Fatalf("create: %s", diagText(a.Diagnostics))
+	}
+	moved := strings.Replace(backupSettingsJSON, "dav:backups", "s3:archive", 1)
+	h.fake.reset()
+	h.fake.set("describe", reply{stdout: describe2})
+	h.fake.set("backup", reply{stdout: moved})
+	h.fake.then("status", reply{stdout: awaitingStatus(h)}, reply{stdout: awaitingStatus(h)})
+	h.fake.set("status", reply{stdout: status2})
+	u := h.update(a.NewState, h.madeAgain(map[string]tftypes.Value{
+		"installer": str(image2),
+		"backup":    h.backupValue(map[string]tftypes.Value{"destination": str("s3:archive"), "recipients": strList("age1ops")}),
+	}))
+	if d := errorsOf(u.Diagnostics); d != "" {
+		t.Fatal(d)
+	}
+	if got := h.fake.ops(); !slices.Equal(got, []string{"status", "kept-describe", "fetch", "describe", "backup", "status", "restore", "upgrade", "status"}) {
+		t.Fatalf("calls %q: the new settings, the restore, then the upgrade", got)
+	}
+	if cfg := strings.Join(h.fake.callsOf("backup")[0].argv, " "); !strings.Contains(cfg, "--destination s3:archive") {
+		t.Fatalf("backup config %q", cfg)
+	}
+	if asString(t, h.backupAttr(t, u.NewState, "destination")) != "s3:archive" || bytes.Contains(h.privateOf(u.NewState), []byte(backupPendingKey)) {
+		t.Fatalf("after the update: %v, private %q", h.attrs(u.NewState)["backup"], h.privateOf(u.NewState))
+	}
+}
+
+// Settings a create left pending, an input changed and a release step: the settings set before
+// the restore are saved at once, and a restore that fails leaves a state with no unknown value
+// (the harness refuses one), holding the settings set and the re-run's inputs.
+func TestPendingSettingsSavedWhenTheRestoreFails(t *testing.T) {
+	t.Parallel()
+	h := madeAgainHarness(t)
+	h.fake.then("backup", reply{exit: 1, stderr: "rclone: the destination does not answer\n"})
+	h.fake.set("backup", reply{stdout: backupSettingsJSON})
+	h.fake.set("restore", reply{exit: 1, stderr: "the restore's job was cut\n"})
+	config := h.madeAgain(nil)
+	a := h.apply(nil, h.plan(nil, config).PlannedState, config)
+	if errorsOf(a.Diagnostics) != "" {
+		t.Fatalf("create: %s", diagText(a.Diagnostics))
+	}
+	upgraded := h.madeAgain(map[string]tftypes.Value{"installer": str(image2),
+		"inputs": strMap(map[string]string{"ADMIN_EMAIL": "b@example.com"})})
+	// The settings failing again, after the re-run: its state saved, with state's settings.
+	h.fake.reset()
+	h.fake.set("describe", reply{stdout: describe2})
+	h.fake.then("backup", reply{exit: 1, stderr: "rclone: the destination does not answer\n"})
+	u := h.update(a.NewState, upgraded)
+	if !strings.Contains(errorsOf(u.Diagnostics), "Setting the backup settings failed") || inputsOf(t, h, u.NewState)["ADMIN_EMAIL"] != "b@example.com" {
+		t.Fatalf("calls %q: %s", h.fake.ops(), diagText(u.Diagnostics))
+	}
+	h.fake.reset()
+	h.fake.set("describe", reply{stdout: describe2})
+	u = h.update(a.NewState, upgraded)
+	if got := h.fake.ops(); !slices.Equal(got, []string{"status", "kept-describe", "fetch", "describe", "rerun", "backup", "status", "restore"}) ||
+		!strings.Contains(errorsOf(u.Diagnostics), "Restoring notes-full-x.pgdump.age failed") {
+		t.Fatalf("calls %q: %s", got, diagText(u.Diagnostics))
+	}
+	if asString(t, h.backupAttr(t, u.NewState, "schedule")) != "daily" || inputsOf(t, h, u.NewState)["ADMIN_EMAIL"] != "b@example.com" {
+		t.Fatalf("saved: %v", h.attrs(u.NewState))
+	}
+	if p := string(h.privateOf(u.NewState)); !strings.Contains(p, base64.StdEncoding.EncodeToString([]byte(`{"restore":true}`))) {
+		t.Fatalf("pending %q", p)
+	}
+	// The settings set and the restore failing again: no unknowns either, without a re-run.
+	h.fake.reset()
+	h.fake.set("describe", reply{stdout: describe2})
+	u = h.update(u.NewState, upgraded)
+	if !strings.Contains(errorsOf(u.Diagnostics), "Restoring notes-full-x.pgdump.age failed") || slices.Contains(h.fake.ops(), "backup") {
+		t.Fatalf("calls %q: %s", h.fake.ops(), diagText(u.Diagnostics))
 	}
 }

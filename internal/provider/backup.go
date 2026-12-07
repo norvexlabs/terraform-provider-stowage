@@ -20,6 +20,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"go.yaml.in/yaml/v3"
@@ -345,7 +346,36 @@ func planBackupUpdate(ctx context.Context, p privateData, plan, state *installMo
 // state holds no settings: UseStateForUnknown copies a null from a parent null in state (it
 // checks only that the resource has state), and the apply fills them from the install.
 func backupAdded(planned, state types.Object, diags *diag.Diagnostics) types.Object {
-	if !state.IsNull() || !known(planned) {
+	if !state.IsNull() {
+		return planned
+	}
+	return computedUnknown(planned, diags)
+}
+
+// backupPendingPlanned is planned with each computed attribute the configuration (config, its
+// backup block) leaves out unknown when a create left the settings pending: state holds the
+// values a refresh read of an install whose settings were never set, and the update that sets
+// them reads the install's answer.
+func backupPendingPlanned(ctx context.Context, p privateData, planned, config types.Object, diags *diag.Diagnostics) types.Object {
+	if !getBackupPending(ctx, p).Config || !known(planned) || !known(config) {
+		return planned
+	}
+	given := config.Attributes()
+	out := map[string]attr.Value{}
+	for k, v := range planned.Attributes() {
+		if g, ok := given[k]; backupComputed[k] && ok && g.IsNull() {
+			v = unknownOf(backupAttrTypes[k])
+		}
+		out[k] = v
+	}
+	o, d := types.ObjectValue(backupAttrTypes, out)
+	diags.Append(d...)
+	return o
+}
+
+// computedUnknown is planned with each computed attribute left null unknown.
+func computedUnknown(planned types.Object, diags *diag.Diagnostics) types.Object {
+	if !known(planned) {
 		return planned
 	}
 	out := map[string]attr.Value{}
@@ -613,26 +643,85 @@ func unknownOf(t attr.Type) attr.Value {
 	return types.BoolUnknown()
 }
 
-// updateBackup runs an update's steps of this file, after the target's: `backup config` when the
-// settings changed or a create left them pending, then a restore a create left pending, which
-// runs only while the install still awaits its data (one cut short may have finished on the
-// target: the VM's is a job of its daemon). A step that fails is an error, left pending; settings
-// not applied keep state's, so the next plan shows them again.
-func (r *installResource) updateBackup(ctx context.Context, p privateData, resp *resource.UpdateResponse, plan, state *installModel) {
+// restoreFirst runs, in an update, a restore a create left pending on the install m holds (the
+// plan's restore, backup settings and connection, the release it runs now), right after the
+// target's re-run and before anything else changes the install: an upgrade or a rollback
+// (`restore` refuses a backup not taken from the release the install runs; a VM's upgrade boot,
+// on trial, would go back on a stack whose readiness needs its data), the reboot that names new
+// NICs, and a secrets rotation, which runs after it. The settings due (changed by the plan, or
+// left pending by the create) are set first, as a create orders them: the restore reads the
+// destination they give. It runs as updateBackup's would (the restore only while the install
+// still awaits its data); the settings it set are kept in r.setEarly, which updateBackup then
+// saves without setting them again. False when a step failed (an error in diags, the steps left
+// pending): the update stops there.
+func (r *installResource) restoreFirst(ctx context.Context, p privateData, m, plan, state *installModel, saved *tfsdk.State, diags *diag.Diagnostics) bool {
 	pending := getBackupPending(ctx, p)
-	due := backupPending{Config: backupChanged(plan, state) || pending.Config && !plan.Backup.IsNull(), Restore: pending.Restore}
-	if !due.Config && !due.Restore {
-		if pending.Config {
-			setBackupPending(ctx, resp.Private, backupPending{}, &resp.Diagnostics) // the settings taken out
+	if !pending.Restore {
+		return true
+	}
+	m.Restore, m.Backup, m.BackupRcloneConfigWOVersion = plan.Restore, plan.Backup, plan.BackupRcloneConfigWOVersion
+	due := backupPending{Config: backupDue(plan, state, pending), Restore: true}
+	r.backupSteps(ctx, m, due, p, diags.AddError, func() (bool, error) { return r.awaitsData(ctx, m) }, diags)
+	if due.Config && !getBackupPending(ctx, p).Config {
+		// Set: saved at once, whatever follows (the restore, the release step) may fail.
+		set := plannedOver(ctx, plan.Backup, m.Backup, diags)
+		r.setEarly = &set
+		var cur installModel
+		d := saved.Get(ctx, &cur)
+		if diags.Append(d...); !d.HasError() {
+			r.heldBackup(&cur, plan, state, diags)
+			diags.Append(saved.Set(ctx, &cur)...)
 		}
+	}
+	return !diags.HasError()
+}
+
+// heldBackup puts into m, a state an update saves before its backup step (updateBackup), the
+// backup settings the install holds then: those restoreFirst set (r.setEarly) with the plan's
+// rclone config version, else state's, the plan's not set yet. Never the plan's own, which may
+// hold values known only once set (backupPendingPlanned).
+func (r *installResource) heldBackup(m, plan, state *installModel, diags *diag.Diagnostics) {
+	if r.setEarly != nil {
+		m.Backup, m.BackupRcloneConfigWOVersion = *r.setEarly, plan.BackupRcloneConfigWOVersion
 		return
 	}
+	m.Backup, m.BackupRcloneConfigWOVersion = withoutUnknowns(state.Backup, diags), state.BackupRcloneConfigWOVersion
+}
+
+// backupDue says whether an update runs `backup config`: the settings changed, or a create left
+// them pending, the settings still given.
+func backupDue(plan, state *installModel, pending backupPending) bool {
+	return backupChanged(plan, state) || pending.Config && !plan.Backup.IsNull()
+}
+
+// updateBackup runs an update's steps of this file, after the target's: `backup config` when the
+// settings changed or a create left them pending (unless restoreFirst set them: then saved as it
+// got them), then a restore a create left pending, unless restoreFirst ran it (a release step,
+// or on a VM NICs to attach), which runs only while
+// the install still awaits its data (one cut short may have finished on the target: the VM's is a
+// job of its daemon). A step that fails is an error, left pending; settings not applied keep
+// state's, so the next plan shows them again. p is the response's private state, which
+// restoreFirst may have changed.
+func (r *installResource) updateBackup(ctx context.Context, p privateData, resp *resource.UpdateResponse, plan, state *installModel) {
+	pending := getBackupPending(ctx, p)
+	due := backupPending{Config: r.setEarly == nil && backupDue(plan, state, pending), Restore: pending.Restore}
+	if !due.Config && !due.Restore && pending.Config {
+		setBackupPending(ctx, resp.Private, backupPending{}, &resp.Diagnostics) // the settings taken out
+	}
+	// The target's saves hold the settings the install held then (heldBackup): from here, the
+	// plan's, or those restoreFirst set.
 	var m installModel
 	if resp.Diagnostics.Append(resp.State.Get(ctx, &m)...); resp.Diagnostics.HasError() {
 		return
 	}
 	planned := plan.Backup
-	r.backupSteps(ctx, &m, due, resp.Private, resp.Diagnostics.AddError, func() (bool, error) { return r.awaitsData(ctx, &m) }, &resp.Diagnostics)
+	m.Backup, m.BackupRcloneConfigWOVersion = plan.Backup, plan.BackupRcloneConfigWOVersion
+	if r.setEarly != nil {
+		m.Backup = *r.setEarly // set by restoreFirst: saved as a set's answer is
+	}
+	if due.Config || due.Restore {
+		r.backupSteps(ctx, &m, due, resp.Private, resp.Diagnostics.AddError, func() (bool, error) { return r.awaitsData(ctx, &m) }, &resp.Diagnostics)
+	}
 	if due.Config && getBackupPending(ctx, resp.Private).Config {
 		m.Backup = withoutUnknowns(state.Backup, &resp.Diagnostics)
 	} else {

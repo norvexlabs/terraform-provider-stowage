@@ -211,7 +211,10 @@ A lost host's install is made again in one apply from its `secrets export` and a
   data**: it runs only while the install awaits its data — `status --json` `restore_awaited`
   (from Stowage 0.48.0 every install made by `--secrets` whose release runs backups or whose
   hook is given the export's provision values; before, only the latter) or `volumes_split` — read right before it; else it is dropped with a warning
-  (`Not restored: the install does not await its data`). An install already in the directory is run again without `secrets_wo` (its re-run), and restored only while it awaits its data. Refused at validate:
+  (`Not restored: the install does not await its data`). From Stowage 0.59.2 an install made by `--secrets` that awaits its data
+  starts without waiting for its stack to be ready (a service whose readiness hangs on the data
+  the backup holds no longer fails the create's install); the restore brings the stack up and
+  waits for it, and fails when it does not become ready (an error, the restore kept pending and run again, as below, only while the install still awaits its data). An install already in the directory is run again without `secrets_wo` (its re-run), and restored only while it awaits its data. Refused at validate:
   `restore_identity_wo` without `restore`, an `object` that could read as a flag (a leading `-`)
   or holds a blank; at plan, a `restore` in a create without `secrets_wo` (`restore without
   secrets_wo`), with one that reads as a secrets file without `export: true` (`secrets_wo is no
@@ -222,11 +225,19 @@ A lost host's install is made again in one apply from its `secrets export` and a
   backup.
 - **A step that fails** in the create is a warning, not an error (an error would taint the
   install, whose replacement is a destroy): the install is recorded, the steps left are kept in
-  the resource's private state, and the next plan shows an update (`status` unknown) that runs
+  the resource's private state, and the next plan shows an update (`status` unknown; with the settings pending, the `backup` attributes the install fills — `retention_days`, `schedule`, `profile`, `locked` — unknown when the configuration leaves them out) that runs
   them again — the settings, then the restore — with the configuration's values then, so a wrong
   `object` or identity is fixed in between (`restore_identity_wo` missing then is refused at
   plan). The restore again passes the same check right before it: one cut short may have
-  finished on the target, and is then dropped, never run over data since. In an update, a step
+  finished on the target, and is then dropped, never run over data since. **A pending restore
+  runs before the rest of the update**: when the update also upgrades or rolls back, the restore
+  runs right after the running release's re-run (the inputs it changes) and before that step,
+  after the backup settings due (left pending, or changed by the plan: the restore reads the
+  destination they give), as in the create; a rotation (`secret_rotations`) always
+  after it; a restore that fails stops the update there, nothing after it run (the next plan shows
+  the change again). The order holds with every Stowage version: `restore` refuses a backup not
+  taken from the release the install runs, so it loads the old machine's backup into the release
+  that took it, before the release changes. In an update, a step
   that fails is an error, still kept; settings it could not set keep state's, so the next plan
   shows the change again. A pending restore taken out of the configuration is dropped, nothing
   read. Once the restore succeeded it never runs again: a later change of `restore` is recorded

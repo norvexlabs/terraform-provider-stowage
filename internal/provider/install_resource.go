@@ -47,6 +47,10 @@ type installResource struct {
 	recorded, nowRecorded map[string]string
 	// kitLost: kit_wo_version is given and kit_wo is not (kit).
 	kitLost bool
+	// setEarly is the backup settings the install answered when restoreFirst set them, before a
+	// pending restore, in the update this instance runs; nil when it set none (updateBackup then
+	// sets them, as due).
+	setEarly *types.Object
 }
 
 var (
@@ -377,7 +381,7 @@ func (r *installResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 	var identity types.String
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("restore_identity_wo"), &identity)...)
 	planned := plan.Backup
-	backupDue := planBackupUpdate(ctx, req.Private, &plan, &state, identity, &resp.Diagnostics)
+	stepsPending := planBackupUpdate(ctx, req.Private, &plan, &state, identity, &resp.Diagnostics)
 	if !plan.Backup.Equal(planned) {
 		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("backup"), plan.Backup)...)
 	}
@@ -394,8 +398,16 @@ func (r *installResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 	}
 	// A VM that is or was off, or whose power changes, is reached neither by this plan nor its
 	// apply: no dry run, nothing planned unknown.
-	if plan.VM != nil && state.VM != nil && planPower(ctx, resp.Private, &plan, &state, backupDue, &resp.Diagnostics) {
+	if plan.VM != nil && state.VM != nil && planPower(ctx, resp.Private, &plan, &state, stepsPending, &resp.Diagnostics) {
 		return
+	}
+	// Settings a create left pending: the update sets them and reads the install's answer. After
+	// planPower, which names the plan's changes (pending ones refuse there on their own).
+	var configBackup types.Object
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("backup"), &configBackup)...)
+	if pendingPlanned := backupPendingPlanned(ctx, req.Private, plan.Backup, configBackup, &resp.Diagnostics); !pendingPlanned.Equal(plan.Backup) {
+		plan.Backup = pendingPlanned
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("backup"), plan.Backup)...)
 	}
 	// Last: a plan another check refuses never reaches the target.
 	r.planDryRun(ctx, req, &plan, &state, &resp.Diagnostics)
@@ -412,7 +424,7 @@ func (r *installResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 		// Interfaces a create recorded and could not attach: an update attaches them, and reads
 		// the VM after.
 		unknowns = []string{"status"}
-	case backupDue:
+	case stepsPending:
 		// The backup settings or the restore a create could not finish: an update runs them.
 		unknowns = []string{"status"}
 	case plan.VM != nil && !plan.VM.SSHAllow.IsNull() && (sshAllowPending(ctx, resp.Private) || sshAllowRetry(ctx, resp.Private, &plan)):
@@ -1183,7 +1195,7 @@ func (r *installResource) Update(ctx context.Context, req resource.UpdateRequest
 	if plan.VM != nil && state.VM != nil && (powerOff(plan.VM) || powerOff(state.VM)) {
 		return // nothing reaches a VM that is or was off: no backup step, rotation or SSH sources (planPower)
 	}
-	if r.updateBackup(ctx, req.Private, resp, &plan, &state); resp.Diagnostics.HasError() {
+	if r.updateBackup(ctx, resp.Private, resp, &plan, &state); resp.Diagnostics.HasError() {
 		return
 	}
 	r.rotateSecrets(ctx, resp.Private, want, &state, func(m *installModel) bool {
@@ -1222,14 +1234,19 @@ func (r *installResource) updateTarget(ctx context.Context, req resource.UpdateR
 		return
 	}
 	save := func(m *installModel) bool {
-		resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
+		held := *m
+		r.heldBackup(&held, &plan, &state, &resp.Diagnostics)
+		resp.Diagnostics.Append(resp.State.Set(ctx, &held)...)
 		return !resp.Diagnostics.HasError()
 	}
 	if plan.Kubernetes != nil {
 		r.k8sUpdate(ctx, &plan, &state, secrets, &resp.Diagnostics, save)
 		return
 	}
-	u := &update{r: r, plan: &plan, state: &state, secrets: secrets, diags: &resp.Diagnostics}
+	u := &update{r: r, plan: &plan, state: &state, secrets: secrets, diags: &resp.Diagnostics,
+		restore: func(m *installModel) bool {
+			return r.restoreFirst(ctx, resp.Private, m, &plan, &state, &resp.State, &resp.Diagnostics)
+		}}
 	u.run(ctx, save)
 }
 
@@ -1247,6 +1264,9 @@ type update struct {
 	// state is not imported, or the install's values are not known.
 	adopted  *installModel
 	recorded []string
+	// restore runs a restore a create left pending (restoreFirst) on the install the model
+	// given holds, after the re-run and before a release step; false when it failed.
+	restore func(*installModel) bool
 }
 
 // was is the state an update compares the plan with: the adopted one, else state.
@@ -1345,6 +1365,17 @@ func (u *update) run(ctx context.Context, save func(*installModel) bool) {
 			if !save(partial) || u.diags.HasError() {
 				return
 			}
+		}
+	}
+	if step != stay && u.restore != nil {
+		// The restore a create left pending, before the release step: restore refuses a backup not
+		// taken from the release the install runs. The re-run's state is saved
+		// (partial); without a release step, the update's backup step runs it, after the final
+		// state is saved.
+		held := *plan
+		held.ShortName = types.StringValue(short)
+		if !u.restore(&held) {
+			return
 		}
 	}
 	switch step {
