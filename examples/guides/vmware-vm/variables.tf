@@ -200,6 +200,22 @@ variable "deletion_protection" {
   default     = true
 }
 
+variable "power" {
+  description = "Whether the VM runs: on or off (stowage_vm_power, which stowage_vm_install's power follows). off gives its guest 5m to shut down, then forces the VM off; the install is made on a running VM, so the first apply gives on."
+  type        = string
+  default     = "on"
+}
+
+variable "power_ctl_path" {
+  description = "The installer stowage_vm_power runs on this machine, of a release built by Stowage 0.61.0 or later (any such release's: its vm vsphere power does not depend on the release); left out, the seed's ctl_path. A seed is made once and keeps its first release's installer: a VM seeded from a release built before Stowage 0.61.0 needs another here (e.g. a newer release's stowage_vm_seed ctl_path)."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.power_ctl_path == null || var.power_ctl_path != ""
+    error_message = "power_ctl_path: an installer's path, or null for the seed's ctl_path."
+  }
+}
+
 variable "vm_known_hosts_line" {
   description = "The VM's own key as a known_hosts line, for an imported install's first apply; left out, the seed's one-time key."
   type        = string

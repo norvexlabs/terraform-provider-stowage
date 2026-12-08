@@ -42,6 +42,12 @@ func (c call) op() string {
 		return "?"
 	}
 	switch c.argv[2] {
+	case "vsphere":
+		// <ctl> vm vsphere power [on|off] --vm …: stowage_vm_power's, run on this machine.
+		if len(c.argv) > 4 && (c.argv[4] == "on" || c.argv[4] == "off") {
+			return "vsphere-" + c.argv[4]
+		}
+		return "vsphere-read"
 	case installer.FetchScript:
 		return "fetch"
 	case installer.ToolsScript:
@@ -452,7 +458,16 @@ func (h *harness) inDV(kind string, d *tfprotov6.DynamicValue) *tfprotov6.Dynami
 
 func newHarness(t *testing.T, providerConfig map[string]tftypes.Value) *harness {
 	t.Helper()
+	return newHarnessRunning(t, providerConfig, nil)
+}
+
+// newHarnessRunning is newHarness whose runs are made by run (nil: the fake's).
+func newHarnessRunning(t *testing.T, providerConfig map[string]tftypes.Value, run RunnerFactory) *harness {
+	t.Helper()
 	f := newFake()
+	if run == nil {
+		run = f.factory
+	}
 	f.programs = t.TempDir()
 	// Runs on this machine make their private directories in the cache's runs/, and leave none
 	// there or in TempDir.
@@ -462,7 +477,7 @@ func newHarness(t *testing.T, providerConfig map[string]tftypes.Value) *harness 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { noneLeft(t, tmp); noneLeft(t, runs) })
-	srv, err := providerserver.NewProtocol6WithError(newIn("test", f.factory, time.Millisecond, tmp, cache, f)())()
+	srv, err := providerserver.NewProtocol6WithError(newIn("test", run, time.Millisecond, tmp, cache, f)())()
 	if err != nil {
 		t.Fatal(err)
 	}

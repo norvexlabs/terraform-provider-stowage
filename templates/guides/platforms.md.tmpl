@@ -59,7 +59,8 @@ Every root, in order:
    and memory from `size` (left out, the release's recommended; under `min` a precondition refuses
    the plan, under `recommended` a `check` warns); on a cloud, its firewall rules from `firewall`
    (SSH from `ssh_sources`, each of `open_ports` from its sources);
-4. `stowage_vm_install`, depending on the VM (on TrueNAS, on its power resource), waits for the
+4. `stowage_vm_install`, depending on the VM (on TrueNAS, on its power resource; on vSphere, on
+   `stowage_vm_power`, whose `power` it takes: `vmware/vsphere` cannot power a VM off), waits for the
    first boot under the seed's one-time key, gives the VM over SSH what goes there (secret inputs,
    `given_wo`, a registry login, a kit), waits for its first install, reads its own host key and
    retires the one-time key. A later `version` upgrades it, `interfaces` names a NIC added after

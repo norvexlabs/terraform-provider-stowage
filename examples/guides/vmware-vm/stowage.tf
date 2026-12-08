@@ -115,6 +115,35 @@ check "recommended_size" {
   }
 }
 
+# The VM's power, by an installer on this machine (`vm vsphere power`, reading the VSPHERE_*
+# variables as the vsphere provider does: a release built by Stowage 0.61.0 or later, the seed's
+# unless power_ctl_path gives another): vsphere_virtual_machine cannot power its VM off. Updated in
+# place; a destroy leaves the VM as it is (its own destroy powers it off).
+resource "stowage_vm_power" "vm" {
+  ctl_path = local.power_ctl_path
+  platform = "vmware"
+  vm       = vsphere_virtual_machine.vm.moid
+  vm_uuid  = vsphere_virtual_machine.vm.id
+  power    = var.power
+
+  lifecycle {
+    # vmware/vsphere powers a VM on when it updates it: any planned update or replacement of the VM
+    # makes this resource again in the same apply, after the VM's change (its destroy runs
+    # nothing; its create sets the power asked: off shuts the guest down again). A power plan
+    # changes no VM, and replaces nothing.
+    replace_triggered_by = [vsphere_virtual_machine.vm]
+
+    precondition {
+      condition     = local.power_ctl_path != null && local.power_ctl_path != ""
+      error_message = "No installer for this machine: the seed's ctl_path is null (the provider found no user cache directory to keep it in). Set XDG_CACHE_HOME or HOME and plan again, or give power_ctl_path."
+    }
+  }
+}
+
+locals {
+  power_ctl_path = var.power_ctl_path != null ? var.power_ctl_path : stowage_vm_seed.vm.ctl_path
+}
+
 resource "stowage_vm_install" "vm" {
   host             = local.address
   user             = var.user
@@ -134,11 +163,13 @@ resource "stowage_vm_install" "vm" {
   allow_rollback      = var.allow_rollback
   plan_dry_run        = var.plan_dry_run
   deletion_protection = var.deletion_protection
+  # Nothing reaches the VM while it is off; powered on first, read once it answers.
+  power = stowage_vm_power.vm.power
 
   timeouts {
     create = "40m"
     update = "40m"
   }
 
-  depends_on = [vsphere_virtual_machine.vm]
+  depends_on = [vsphere_virtual_machine.vm, stowage_vm_power.vm]
 }

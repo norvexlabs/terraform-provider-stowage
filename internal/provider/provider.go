@@ -367,7 +367,7 @@ func publicKeys(ctx context.Context, l types.List, diags *diag.Diagnostics) map[
 
 func (p *stowageProvider) Resources(context.Context) []func() resource.Resource {
 	return []func() resource.Resource{newShapeResource("docker"), newShapeResource("kubernetes"), newShapeResource("vm"), newSeedResource,
-		newKitResource, newKitTakeResource, newKitCheckResource}
+		newKitResource, newKitTakeResource, newKitCheckResource, newVMPowerResource}
 }
 
 func (p *stowageProvider) EphemeralResources(context.Context) []func() ephemeral.EphemeralResource {

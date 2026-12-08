@@ -1,0 +1,113 @@
+---
+page_title: "{{.Name}} {{.Type}} - {{.ProviderName}}"
+subcategory: ""
+description: |-
+{{ .Description | plainmarkdown | trimspace | prefixlines "  " }}
+---
+
+# {{.Name}} ({{.Type}})
+
+{{ .Description | trimspace }}
+
+## Example Usage
+
+{{ tffile .ExampleFile }}
+
+{{ .SchemaMarkdown | trimspace }}
+
+## Details
+
+**Why a resource of its own.** `vmware/vsphere` 2.18.0's `vsphere_virtual_machine` cannot power a
+VM off: its `power_state` is read alone, and its update powers the VM on. A root that powers its
+VM off and on (a power plan changing `stowage_vm_install`'s `power`, and nothing else, in place)
+needs the power as a resource updated in place, as `truenas/truenas`'s `truenas_vm_power` is on
+TrueNAS. It runs Stowage's `vm vsphere power` with an installer on this machine, `ctl_path`.
+
+**The installer.** The installer that runs must be one of a release built by **Stowage 0.61.0 or
+later** — any such release's: the command does not depend on the release. That is usually the
+seed's, `stowage_vm_seed`'s `ctl_path`. A seed is made once and keeps its first release's
+installer, so a VM seeded from a release built before Stowage 0.61.0 needs another: the `ctl_path`
+of a newer release's `stowage_vm_seed`, or a path of your own (the `vmware-vm` guide's
+`power_ctl_path`). An older installer fails the apply, saying so. The seed's `ctl_path` is null
+when the provider has no user cache directory to keep it in (`XDG_CACHE_HOME` or `HOME` unset):
+this required attribute is then refused (**Missing Configuration for Required Attribute**; the
+guide's precondition names the fix, and its `power_ctl_path` refuses an empty path).
+
+**A change to the VM while it is off boots it.** `vsphere_virtual_machine`'s update powers the VM on
+once it has changed it (any change of its configuration or devices — its vCPUs, memory, disk, NICs,
+the seed ISO on its CD-ROM), and this resource has no change of its own in such a plan. Give it
+`lifecycle { replace_triggered_by = [vsphere_virtual_machine.<name>] }`, as the `vmware-vm` guide
+does: any planned update or replacement of the VM makes this resource again in the same apply, after
+the VM's change — its destroy runs nothing, and its create sets the power asked, so with `power =
+"off"` the guest that booted is shut down again (once its VMware Tools are up). The VM runs for that
+while. Prefer changing the VM while it is on. A power plan changes no VM (the VM's arguments read no
+power), so it replaces nothing: `power` changes in place.
+
+**The vCenter.** The installer reads `VSPHERE_SERVER`, `VSPHERE_USER`, `VSPHERE_PASSWORD` and
+`VSPHERE_ALLOW_UNVERIFIED_SSL` from its environment, the variables `vmware/vsphere` reads: the
+provider runs it with its own environment, whole. No credential is an attribute, and none is in
+state. The account needs `VirtualMachine.Interact.PowerOn` and `VirtualMachine.Interact.PowerOff`
+on the VM.
+
+**Create** and **update** run, on the machine running OpenTofu, `<ctl_path> vm vsphere power on|off
+--vm <vm> --uuid <vm_uuid> [--shutdown-timeout <shutdown_timeout> [--force=false]] --timeout
+<timeouts.create|update> --json` (`--shutdown-timeout` and `--force=false` with `off` alone;
+`--timeout` defaults to `10m`, the installer's own, and bounds the guest's shutdown too). The
+installer acts only on the VM `vm` names whose BIOS UUID is `vm_uuid`. A VM in the state asked
+already is left as it is, so an update always runs the command for the planned `power`, whatever
+changed (`power`, `ctl_path`, `shutdown_timeout`, `force_off`, `timeouts`): a plan made with
+`-refresh=false` never trusts the state's `power_state`. `vm`, `vm_uuid` and `platform` replace the
+resource.
+
+- `off` leaves a VM off already. A running VM's guest is given `shutdown_timeout` to shut down: it
+  is asked once its VMware Tools take the request (the OS bundle runs `open-vm-tools`), so a guest
+  still booting is asked when its Tools are up, and a guest shutting down already is waited for,
+  not asked again. Once the VM is off within that time, done. Otherwise — the guest never took the
+  shutdown, or did not end it — it is forced off (as by its power button held), and a suspended VM
+  at once, with a warning **The VM was forced off** carrying the installer's line that says which.
+  The warning comes only when this run forced it (not when the VM went off by itself, or by
+  another client, first). `force_off = false` fails the apply instead, the VM left as it is.
+- **The timeouts.** Each of `timeouts.create`, `timeouts.read` and `timeouts.update` must be past
+  zero (**timeouts.create is not past zero**, …) and at most the longest duration less 30s, which
+  the provider waits past it (**timeouts.create is too long**, …), at validation. An `off`'s
+  `--timeout` must be at least `1m` longer than `shutdown_timeout` (the installer refuses less: its
+  login, its check and the forced power-off fit in that minute). The provider passes `--timeout`
+  itself, so it checks its own command line, mirroring the installer's refusal so that a plan
+  refuses what an apply would: as an update may power off what a create powered on, the plan refuses
+  a `shutdown_timeout` (`5m` when left out) that the create or the update timeout (each `10m` when
+  left out) does not exceed by `1m`, whatever `power` is: **shutdown_timeout leaves no time to force
+  the VM off**, naming the timeout and a way out that works — a longer timeout when one is taken, a
+  shorter `shutdown_timeout` when the timeout is past `1m`, else both. The check is made at
+  validation once the values are known; a value known only at the apply (another resource's) is
+  checked by the apply's validation, before anything runs.
+- `on` starts a VM that is off, resumes one suspended, and returns once vCenter reports it on.
+- The apply records the state the command reports, the one asked once it is done; any other
+  breaks the machine interface (**The VM is not on|off**). The installer's refusal (exit 3: an
+  argument or a `VSPHERE_*` variable missing or malformed — `vm` not `vm-<number>`, `vm_uuid` not a
+  BIOS UUID: their forms are the installer's to check —, the VM absent) and failure (exit 1: the vCenter not reached, the login
+  refused, a VM `force_off = false` does not force off, the timeout) are apply errors with its
+  message; so is output that is not its object, or a `format` this provider does not read. A
+  failed update keeps the state as it was: the next plan plans the change again.
+
+**Plan.** With `power` known, `power_state` is planned as `power`: a plan changing `power` alone
+has no unknown value. With `power` unknown until the apply, `power_state` is unknown too.
+
+**Refresh** runs `<ctl_path> vm vsphere power --vm <vm> --uuid <vm_uuid> --timeout
+<timeouts.read> --json` and records `power_state`. A VM powered on or off outside OpenTofu reads
+as another state than `power`: the next plan plans the update that brings it back. A VM gone (no
+VM of that moid and UUID: `absent`) removes the resource from state, and the plan makes it again.
+A `ctl_path` that this machine cannot reach — it does not exist here, this user cannot enter a
+directory of its path (another user's home, with state shared), or its path runs through a file —
+reads nothing, with a warning **ctl_path is not this machine's installer**: `power_state` is set to
+null (not read), so the plan always updates, and the update runs the plan's `ctl_path` (the seed's
+of this machine), recording it — failing then if that cannot run either. One that cannot be read
+otherwise (**ctl_path cannot be read**: a symlink loop, say), one that is not a regular file
+(**ctl_path is not a program**: a directory, say), and one that does not run (not executable, or not
+a program: **Reading the VM's power state**) are errors naming the way out: set `ctl_path` to the
+installer and apply with `-refresh=false`, whose update runs it and records it. Any other failure to
+run is an error.
+
+**Destroy** removes the resource from state and runs nothing: the VM keeps its power, and its own
+resource's destroy (`vsphere_virtual_machine`) powers it off.
+
+No import: a create of a VM already in the state asked changes nothing on it.

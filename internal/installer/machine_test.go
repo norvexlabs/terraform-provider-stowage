@@ -21,20 +21,21 @@ var machineFiles = map[string]struct {
 	typ    any
 	absent []string
 }{
-	"describe":        {typ: Describe{}, absent: []string{".release.installer"}},
-	"status-docker":   {typ: Status{}, absent: []string{".helm"}},
-	"status-k8s":      {typ: Status{}, absent: []string{".restore_awaited", ".made_again", ".volumes_split", ".short_name", ".address", ".registry_ca"}},
-	"status-vm":       {typ: VMStatus{}, absent: []string{".helm", ".installed.installer", ".os.installer", ".failed_boot.release.installer"}},
-	"status-refused":  {typ: refusedDoc{}},
-	"result":          {typ: Result{}, absent: []string{".release.installer"}},
-	"kit-create":      {typ: IssuedKit{}},
-	"vm-seed":         {typ: Seed{}},
-	"vm-host-key":     {typ: hostKeyResult{}},
-	"vm-ssh-allow":    {typ: SSHAllow{}},
-	"backup-settings": {typ: BackupSettings{}},
-	"updates":         {typ: updatesDoc{}},
-	"vm-network":      {typ: networkDoc{}},
-	"vm-event":        {typ: Event{}, absent: []string{".release.installer"}},
+	"describe":         {typ: Describe{}, absent: []string{".release.installer"}},
+	"status-docker":    {typ: Status{}, absent: []string{".helm"}},
+	"status-k8s":       {typ: Status{}, absent: []string{".restore_awaited", ".made_again", ".volumes_split", ".short_name", ".address", ".registry_ca"}},
+	"status-vm":        {typ: VMStatus{}, absent: []string{".helm", ".installed.installer", ".os.installer", ".failed_boot.release.installer"}},
+	"status-refused":   {typ: refusedDoc{}},
+	"result":           {typ: Result{}, absent: []string{".release.installer"}},
+	"kit-create":       {typ: IssuedKit{}},
+	"vm-seed":          {typ: Seed{}},
+	"vm-host-key":      {typ: hostKeyResult{}},
+	"vm-ssh-allow":     {typ: SSHAllow{}},
+	"backup-settings":  {typ: BackupSettings{}},
+	"updates":          {typ: updatesDoc{}},
+	"vm-network":       {typ: networkDoc{}},
+	"vm-event":         {typ: Event{}, absent: []string{".release.installer"}},
+	"vm-vsphere-power": {typ: VSpherePower{}},
 }
 
 // Every key the provider reads is one Stowage prints, with a value of the type it reads: a field

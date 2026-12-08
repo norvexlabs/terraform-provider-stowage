@@ -3,6 +3,23 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
+## [0.16.0]
+
+### Added
+
+- `stowage_vm_power`: a vSphere VM's power, `on` or `off`, kept by an installer on the machine
+  running OpenTofu (`ctl_path`): one of a release built with Stowage 0.61.0 or later, any such
+  release's — the seed's `ctl_path` by default, else a newer release's (a seed keeps its first
+  release's installer). It exists as `vmware/vsphere` cannot power a VM off. A change of `power` is
+  an update in place whose plan has nothing unknown; `off` gives the guest `shutdown_timeout` to
+  shut down and forces the VM off when it is still on then, a suspended VM at once (`force_off =
+  false` fails instead), the create and update timeouts at least a minute longer (refused at plan);
+  a refresh reads the VM's state and plans back a change made outside OpenTofu; a destroy leaves the
+  VM as it is. The vCenter's address and account come from the `VSPHERE_*` variables, never from
+  state. The `vmware-vm` guide declares it, with `stowage_vm_install`'s `power` following it,
+  `power_ctl_path` for another installer, and made again after any change of the VM, which vSphere's
+  update powers on: a VM changed while off is powered off again in the same apply.
+
 ## [0.15.1] - 2026-12-07
 
 ### Fixed

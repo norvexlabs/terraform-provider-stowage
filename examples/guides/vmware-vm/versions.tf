@@ -13,7 +13,7 @@ terraform {
     }
     stowage = {
       source  = "norvexlabs/stowage"
-      version = "~> 0.3"
+      version = "~> 0.16"
     }
   }
 }
