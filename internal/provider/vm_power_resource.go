@@ -1,14 +1,13 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"math"
 	"os"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
@@ -24,30 +23,39 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"github.com/norvexlabs/terraform-provider-stowage/internal/installer"
+	"github.com/norvexlabs/terraform-provider-stowage/internal/vsphere"
 )
 
-// powerTimeout is a run's --timeout when the timeouts block leaves the operation's out: the
-// installer's own default, which bounds the guest's shutdown (shutdown_timeout) too.
+// powerTimeout is an operation's timeout when the timeouts block leaves it out; it bounds the
+// guest's shutdown (shutdown_timeout) too.
 const powerTimeout = 10 * time.Minute
 
 // powerShutdownDefault is shutdown_timeout when left out.
 const powerShutdownDefault = "5m"
 
-// offMargin is how much longer than shutdown_timeout an off's --timeout must be: the installer
-// refuses less (its login, its check and the forced power-off fit in it).
+// offMargin is how much longer than shutdown_timeout an off's timeout must be: the login, the VM's
+// check and the forced power-off fit in it.
 const offMargin = time.Minute
 
-// maxTimeout is the longest timeout taken: the provider waits powerGrace past it, which must not
-// wrap around.
-const maxTimeout = time.Duration(math.MaxInt64) - powerGrace
-
-// powerGrace is how much longer than --timeout the provider waits for a run: the installer's own
-// timeout ends it first, with its message.
-const powerGrace = 30 * time.Second
+// maxDuration is the longest duration a timeout or shutdown_timeout can be.
+const maxDuration = time.Duration(math.MaxInt64)
 
 // powerPlatforms are the platforms stowage_vm_power takes.
 var powerPlatforms = []string{"vmware"}
+
+// VSphereLogin opens a session with a vCenter.
+type VSphereLogin func(context.Context) (*vsphere.Client, error)
+
+// vsphereFromEnv logs in to the vCenter the environment names, as vmware/vsphere reads it
+// (VSPHERE_SERVER, VSPHERE_USER, VSPHERE_PASSWORD, VSPHERE_ALLOW_UNVERIFIED_SSL).
+func vsphereFromEnv(ctx context.Context) (*vsphere.Client, error) {
+	s, err := vsphere.FromEnv(os.Getenv)
+	if err != nil {
+		return nil, fmt.Errorf("%w: set %s, %s and %s (and %s for a certificate not checked) as for vmware/vsphere",
+			err, vsphere.ServerVar, vsphere.UserVar, vsphere.PasswordVar, vsphere.InsecureVar)
+	}
+	return s.Login(ctx)
+}
 
 type vmPowerModel struct {
 	ID              types.String   `tfsdk:"id"`
@@ -62,8 +70,8 @@ type vmPowerModel struct {
 	Timeouts        timeouts.Value `tfsdk:"timeouts"`
 }
 
-// vmPowerResource is a VM's power, on or off, through the release's installer on this machine
-// (`vm vsphere power`): for a platform whose own provider cannot power a VM off.
+// vmPowerResource is a VM's power, on or off, kept through vCenter's API by the provider itself:
+// for a platform whose own provider cannot power a VM off. It needs no installer and no release.
 type vmPowerResource struct{ data *Data }
 
 var (
@@ -94,28 +102,28 @@ func (r *vmPowerResource) Configure(_ context.Context, req resource.ConfigureReq
 func (r *vmPowerResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "A VM's power, on or off, kept by the release's installer on the machine running OpenTofu (`<short_name>-stow vm vsphere power`, the program `stowage_vm_seed`'s `ctl_path` names): for a platform whose own provider cannot power a VM off. `vmware` alone: `vmware/vsphere`'s `vsphere_virtual_machine` keeps its VM on. Needs an installer of a release built by Stowage 0.61.0 or later.",
+		MarkdownDescription: "A VM's power, on or off, kept by the provider through vCenter's API (the vSphere Automation API, vCenter 7.0 Update 2 or later), the vCenter and its account read from the `VSPHERE_*` variables as `vmware/vsphere` reads them: for a platform whose own provider cannot power a VM off. `vmware` alone: `vmware/vsphere`'s `vsphere_virtual_machine` keeps its VM on. No installer, no release and no SSH to the guest take part.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{Computed: true,
 				MarkdownDescription: "The VM's moid (`vm`).",
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-			"ctl_path": schema.StringAttribute{Required: true,
-				MarkdownDescription: "The installer run on this machine: an installer of a release built by Stowage 0.61.0 or later, which has `vm vsphere power` (any release's: the command does not depend on the release). Usually `stowage_vm_seed`'s `ctl_path` — null when the provider has no user cache directory to keep it in, which this required attribute then refuses: set `XDG_CACHE_HOME` or `HOME`. A seed is made once and keeps its first release's installer: for a VM seeded from a release built before Stowage 0.61.0, give the `ctl_path` of a newer release's `stowage_vm_seed`, or a path of your own. A change is an update in place (the seed's `ctl_path` names each machine's own cache), which runs the power command with the new program",
-				Validators:          []validator.String{stringvalidator.LengthAtLeast(1)}},
+			"ctl_path": schema.StringAttribute{Optional: true,
+				DeprecationMessage:  "ctl_path is ignored: the provider powers the VM itself. Remove it.",
+				MarkdownDescription: "Ignored, and deprecated: the provider powers the VM itself, with no installer. A change of it alone changes nothing on the VM. Remove it."},
 			"platform": schema.StringAttribute{Required: true, PlanModifiers: replace,
 				MarkdownDescription: "The VM's platform: `vmware` (vSphere, through vCenter), the one taken. A change replaces the resource.",
 				Validators:          []validator.String{stringvalidator.OneOf(powerPlatforms...)}},
 			"vm": schema.StringAttribute{Required: true, PlanModifiers: replace,
-				MarkdownDescription: "The VM's managed object id, `vm-<number>`: `vsphere_virtual_machine`'s `moid`. Its form is the installer's to check: another is refused at the apply (exit 3), naming it. A change replaces the resource."},
+				MarkdownDescription: "The VM's managed object id, `vm-<number>`: `vsphere_virtual_machine`'s `moid`. Another form is refused at validation once known. A change replaces the resource."},
 			"vm_uuid": schema.StringAttribute{Required: true, PlanModifiers: replace,
-				MarkdownDescription: "The VM's BIOS UUID, 8-4-4-4-12 hexadecimal digits in any case: `vsphere_virtual_machine`'s `id`. The installer acts on the VM `vm` names only when its BIOS UUID is this one: a VM removed, or a moid that now names another VM, is never powered on or off. Its form is the installer's to check: another is refused at the apply (exit 3), naming it. A change replaces the resource."},
+				MarkdownDescription: "The VM's BIOS UUID, 8-4-4-4-12 hexadecimal digits in any case: `vsphere_virtual_machine`'s `id`. The provider acts on the VM `vm` names only when its BIOS UUID is this one: a VM removed, or a moid that now names another VM, is never powered on or off. Another form is refused at validation once known. A change replaces the resource."},
 			"power": schema.StringAttribute{Required: true,
 				MarkdownDescription: "`on` or `off`. A change is an update in place: `on` starts a VM that is off and resumes one suspended; `off` gives a running VM's guest `shutdown_timeout` to shut down, and forces the VM off when that time runs out (`force_off`), a suspended VM at once. Give `stowage_vm_install`'s `power` this value (`stowage_vm_power.<name>.power`), and make the install depend on this resource.",
 				Validators:          []validator.String{stringvalidator.OneOf("on", "off")}},
 			"shutdown_timeout": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(powerShutdownDefault),
-				MarkdownDescription: "How long a running VM's guest is given to shut down at `off`: it is asked once its VMware Tools take the request (a guest still booting is asked when its Tools are up; one shutting down already is waited for, not asked again); still on when the time runs out — the guest never took the shutdown, or did not end it — the VM is forced off (`force_off`). A Go duration past zero (`90s`, `5m`, `1h`), default `5m`; passed as `--shutdown-timeout`. The create and update timeouts (`timeouts`, default `10m`), which the provider passes as `--timeout`, must each be at least `1m` longer: a check of the provider's own command line (it passes `--timeout` itself), mirroring the installer's refusal of less so that a plan refuses what an apply would, made at validation once the values are known (values not known until the apply are checked by the apply's validation, before anything runs)."},
+				MarkdownDescription: "How long a running VM's guest is given to shut down at `off`: it is asked once its VMware Tools take the request (a guest still booting is asked when its Tools are up; one shutting down already is waited for, not asked again); still on when the time runs out — the guest never took the shutdown, or did not end it — the VM is forced off (`force_off`). A Go duration past zero (`90s`, `5m`, `1h`), default `5m`. The create and update timeouts (`timeouts`, default `10m`), which bound the whole operation, must each be at least `1m` longer (the login, the VM's check and the forced power-off fit in that minute): checked at validation once the values are known (values not known until the apply are checked by the apply's validation, before anything runs)."},
 			"force_off": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(true),
-				MarkdownDescription: "Whether `off` forces the VM off (as by its power button held) when `shutdown_timeout` runs out with the guest still on (it never took the shutdown, or did not end it), and a suspended VM at once (default `true`, with a warning when this run forced it). `false` (`--force=false`) fails the apply instead, the VM left as it is: power it off in vSphere, or apply again with `true`."},
+				MarkdownDescription: "Whether `off` forces the VM off (as by its power button held) when `shutdown_timeout` runs out with the guest still on (it never took the shutdown, or did not end it), and a suspended VM at once (default `true`, with a warning when this run forced it). `false` fails the apply instead, the VM left as it is: power it off in vSphere, or apply again with `true`."},
 			"power_state": schema.StringAttribute{Computed: true,
 				MarkdownDescription: "The VM's power state as last read: `on`, `off` or `suspended`. A plan with `power` known plans it as `power`, so a plan changing `power` alone has nothing unknown; a refresh reading another state than `power` (the VM powered on or off outside OpenTofu) plans the update that brings it back."},
 		},
@@ -125,30 +133,34 @@ func (r *vmPowerResource) Schema(ctx context.Context, _ resource.SchemaRequest, 
 	}
 }
 
-// ValidateConfig refuses a timeout not past zero or past maxTimeout, a shutdown_timeout that is no
-// duration past zero, and one (powerShutdownDefault when left out) a create or update timeout does
-// not exceed by offMargin. That last is about the provider's own command line — it passes
-// --timeout itself — and mirrors the installer's refusal of it, so a plan refuses what an apply
-// would: the provider's own
-// check of the --timeout it passes. A value not known yet (a variable at validate, another
-// resource's) is skipped: OpenTofu validates the configuration again, known, at the apply's plan.
+// ValidateConfig refuses a vm or vm_uuid not in its form, a timeout not past zero, a
+// shutdown_timeout that is no duration past zero, and one (powerShutdownDefault when left out) a
+// create or update timeout does not exceed by offMargin: the off it bounds could end before the VM
+// is forced off. A value not known yet (a variable at validate, another resource's) is skipped:
+// OpenTofu validates the configuration again, known, at the apply's plan.
 func (r *vmPowerResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
 	var m vmPowerModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &m)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if known(m.VM) {
+		if err := vsphere.CheckVM(m.VM.ValueString(), powerCheckUUID); err != nil {
+			resp.Diagnostics.AddAttributeError(path.Root("vm"), "vm is not a VM's managed object id", err.Error())
+		}
+	}
+	if known(m.VMUUID) {
+		if err := vsphere.CheckVM(powerCheckVM, m.VMUUID.ValueString()); err != nil {
+			resp.Diagnostics.AddAttributeError(path.Root("vm_uuid"), "vm_uuid is not a BIOS UUID", err.Error())
+		}
+	}
 	positive := map[string]bool{}
 	for _, op := range []string{"create", "read", "update"} {
 		t, ok := knownTimeout(m.Timeouts, op)
-		positive[op] = ok && t > 0 && t <= maxTimeout
-		switch {
-		case ok && t <= 0:
+		positive[op] = ok && t > 0
+		if ok && t <= 0 {
 			resp.Diagnostics.AddAttributeError(path.Root("timeouts").AtName(op), "timeouts."+op+" is not past zero",
 				fmt.Sprintf("%s: give a duration past zero, such as 15m, or leave it out (%s).", t, powerTimeout))
-		case ok && t > maxTimeout:
-			resp.Diagnostics.AddAttributeError(path.Root("timeouts").AtName(op), "timeouts."+op+" is too long",
-				fmt.Sprintf("%s: give %s or less (the provider waits %s past it), such as 15m, or leave it out (%s).", t, maxTimeout, powerGrace, powerTimeout))
 		}
 	}
 	// Left out, shutdown_timeout is its default (which the plan alone sets).
@@ -188,7 +200,7 @@ func (r *vmPowerResource) ValidateConfig(ctx context.Context, req resource.Valid
 // zero.
 func marginFix(op string, t, d time.Duration) string {
 	var fixes []string
-	if d <= maxTimeout-offMargin {
+	if d <= maxDuration-offMargin {
 		fixes = append(fixes, fmt.Sprintf("set timeouts.%s to %s or more", op, d+offMargin))
 	}
 	if t > offMargin {
@@ -240,72 +252,77 @@ func (r *vmPowerResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 	}
 }
 
-// args is m's run: power ("" to read the state), with off's settings, bounded by timeout.
-func (m *vmPowerModel) args(power string, timeout time.Duration) installer.VSphereArgs {
-	return installer.VSphereArgs{Power: power, VM: m.VM.ValueString(), UUID: m.VMUUID.ValueString(),
-		ShutdownTimeout: m.ShutdownTimeout.ValueString(), Force: m.ForceOff.IsNull() || m.ForceOff.ValueBool(), Timeout: timeout}
-}
+// powerCheckVM and powerCheckUUID stand for the other half of vsphere.CheckVM's pair when
+// ValidateConfig checks one alone.
+const (
+	powerCheckVM   = "vm-1"
+	powerCheckUUID = "00000000-0000-0000-0000-000000000000"
+)
 
-// run runs a with m's installer on this machine, its environment passed on whole (the vCenter's
-// VSPHERE_* variables): the object, nil on an error added to diags.
-func (r *vmPowerResource) run(ctx context.Context, m *vmPowerModel, a installer.VSphereArgs, diags *diag.Diagnostics) *installer.VSpherePower {
-	if r.data == nil {
+// session opens a session with the vCenter, bounded by timeout: the client and the context its
+// calls run under, with what ends both; nil on an error added to diags.
+func (r *vmPowerResource) session(ctx context.Context, timeout time.Duration, what string, diags *diag.Diagnostics) (*vsphere.Client, context.Context, func()) {
+	if r.data == nil || r.data.VSphere == nil {
 		diags.AddError("The provider is not configured", "stowage_vm_power needs the provider's configuration.")
-		return nil
+		return nil, nil, nil
 	}
-	run, err := r.data.NewRunner(Connection{})
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	api, err := r.data.VSphere(ctx)
 	if err != nil {
-		diags.AddError("Running the installer here", err.Error())
-		return nil
+		cancel()
+		diags.AddError(what, cutOff(ctx, err, timeout).Error())
+		return nil, nil, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, a.Timeout+powerGrace)
-	defer cancel()
-	p, err := installer.RunVSpherePower(ctx, run, m.CtlPath.ValueString(), a)
-	if err != nil {
-		what := "Reading the VM's power state"
-		if a.Power != "" {
-			what = "Powering the VM " + a.Power
-		}
-		detail := fmt.Sprintf("%s (%s), with %s: %v", m.VM.ValueString(), m.VMUUID.ValueString(), m.CtlPath.ValueString(), err)
-		if a.Power == "" && notRunnable(err) {
-			detail += refreshFix
-		}
-		diags.AddError(what, detail)
-		return nil
-	}
-	return p
+	return api, ctx, func() { api.Close(); cancel() }
 }
 
-// refreshFix is the way out of a refresh that cannot run state's ctl_path: the update the plan
-// makes without a refresh runs the configuration's and records it.
-const refreshFix = ". Set ctl_path to the installer (stowage_vm_seed's ctl_path) and apply with -refresh=false: the update runs it and records it."
-
-// notRunnable is whether err is the program not starting: not executable (EACCES), not a program
-// (ENOEXEC).
-func notRunnable(err error) bool {
-	return errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.ENOEXEC)
+// cutOff is err, naming the timeout when it is what ended the run.
+func cutOff(ctx context.Context, err error, timeout time.Duration) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("%w (the timeout, %s, ran out: apply again, or give a longer one in timeouts)", err, timeout)
+	}
+	return err
 }
 
-// apply powers the VM as m says and records the state it is left in: power_state must be power.
+// apply powers the VM as m says and records the state it is left in: the one asked, as the
+// action's wait reads it.
 func (r *vmPowerResource) apply(ctx context.Context, m *vmPowerModel, timeout time.Duration, diags *diag.Diagnostics) {
 	power := m.Power.ValueString()
-	p := r.run(ctx, m, m.args(power, timeout), diags)
-	if p == nil {
+	what := "Powering the VM " + power
+	api, ctx, done := r.session(ctx, timeout, what, diags)
+	if api == nil {
 		return
 	}
-	if *p.Forced {
-		detail := fmt.Sprintf("This run forced %s off: its guest was still on when shutdown_timeout %s ran out (it never took the shutdown, or did not end it), or the VM was suspended. Set force_off = false to fail instead.", m.VM.ValueString(), m.ShutdownTimeout.ValueString())
-		if p.Log != "" {
-			detail += "\n" + p.Log
+	defer done()
+	moid, uuid := m.VM.ValueString(), m.VMUUID.ValueString()
+	var err error
+	var forced bool
+	var log bytes.Buffer
+	switch power {
+	case "on":
+		err = api.On(ctx, moid, uuid)
+	default:
+		var wait time.Duration
+		if wait, err = time.ParseDuration(m.ShutdownTimeout.ValueString()); err == nil {
+			forced, err = api.Off(ctx, moid, uuid, wait, m.ForceOff.IsNull() || m.ForceOff.ValueBool(), &log)
+		}
+	}
+	if errors.Is(err, vsphere.ErrGone) {
+		diags.AddError(what, fmt.Sprintf("%v: make the VM again, or give vm the moid the vCenter now gives the VM of BIOS UUID %s (vsphere_virtual_machine reads it again at a refresh).", err, uuid))
+		return
+	}
+	if err != nil {
+		diags.AddError(what, fmt.Sprintf("%s (%s): %v", moid, uuid, cutOff(ctx, err, timeout)))
+		return
+	}
+	if forced {
+		detail := fmt.Sprintf("This run forced %s off: its guest was still on when shutdown_timeout %s ran out (it never took the shutdown, or did not end it), or the VM was suspended. Set force_off = false to fail instead.", moid, m.ShutdownTimeout.ValueString())
+		if l := strings.TrimSpace(log.String()); l != "" {
+			detail += "\n" + l
 		}
 		diags.AddWarning("The VM was forced off", detail)
 	}
-	if p.PowerState != power {
-		diags.AddError("The VM is not "+power,
-			fmt.Sprintf("%s reads %s after power %s: apply again, or look at the VM in vSphere.", m.VM.ValueString(), p.PowerState, power))
-		return
-	}
-	m.PowerState = types.StringValue(p.PowerState)
+	m.PowerState = types.StringValue(power)
 	m.ID = m.VM
 }
 
@@ -327,40 +344,12 @@ func (r *vmPowerResource) Create(ctx context.Context, req resource.CreateRequest
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
 
-// Read reads the VM's power state into power_state; a VM gone (absent) removes the resource. An
-// installer state names that does not exist on this machine (the seed's ctl_path of another
-// machine's cache) reads nothing, with a warning: the plan's ctl_path, this machine's, runs at the
-// update; so does one this user cannot reach (another user's home) or whose path runs through a
-// file. One that cannot be read otherwise, or is not a regular file, is an error naming the way
-// out (the right ctl_path, applied without a refresh).
+// Read reads the VM's power state into power_state; a VM gone (its moid names no VM of its BIOS
+// UUID) removes the resource.
 func (r *vmPowerResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var m vmPowerModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &m)...)
 	if resp.Diagnostics.HasError() {
-		return
-	}
-	switch fi, err := os.Stat(m.CtlPath.ValueString()); {
-	case errors.Is(err, fs.ErrNotExist), errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.ENOTDIR):
-		// Another machine's path (its cache, under a home this user cannot enter): this one runs
-		// the plan's.
-		resp.Diagnostics.AddWarning("ctl_path is not this machine's installer",
-			fmt.Sprintf("The installer state names (%s) cannot be run here (%v), so the power state of %s was not read: the plan's ctl_path (stowage_vm_seed's, of this machine) runs at the update, which records it.", m.CtlPath.ValueString(), err, m.VM.ValueString()))
-		// Not read: power_state null, so the plan updates and the update runs the plan's ctl_path
-		// (failing then if it cannot either), never hiding a state changed outside OpenTofu.
-		m.PowerState = types.StringNull()
-		resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
-		return
-	case err != nil:
-		resp.Diagnostics.AddAttributeError(path.Root("ctl_path"), "ctl_path cannot be read",
-			fmt.Sprintf("%v: the power state of %s was not read%s", err, m.VM.ValueString(), refreshFix))
-		return
-	case !fi.Mode().IsRegular():
-		what := "not a regular file"
-		if fi.IsDir() {
-			what = "a directory"
-		}
-		resp.Diagnostics.AddAttributeError(path.Root("ctl_path"), "ctl_path is not a program",
-			fmt.Sprintf("%s is %s, not the installer%s", m.CtlPath.ValueString(), what, refreshFix))
 		return
 	}
 	timeout, diags := m.Timeouts.Read(ctx, powerTimeout)
@@ -368,25 +357,40 @@ func (r *vmPowerResource) Read(ctx context.Context, req resource.ReadRequest, re
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	p := r.run(ctx, &m, m.args("", timeout), &resp.Diagnostics)
-	if p == nil {
+	const what = "Reading the VM's power state"
+	api, ctx, done := r.session(ctx, timeout, what, &resp.Diagnostics)
+	if api == nil {
 		return
 	}
-	if p.PowerState == "absent" {
+	defer done()
+	s, err := api.Read(ctx, m.VM.ValueString(), m.VMUUID.ValueString())
+	switch {
+	case errors.Is(err, vsphere.ErrGone):
 		resp.State.RemoveResource(ctx)
 		return
+	case err != nil:
+		resp.Diagnostics.AddError(what, fmt.Sprintf("%s (%s): %v", m.VM.ValueString(), m.VMUUID.ValueString(), cutOff(ctx, err, timeout)))
+		return
 	}
-	m.PowerState = types.StringValue(p.PowerState)
+	m.PowerState = types.StringValue(s)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
 
-// Update runs the power command for the planned power whatever changed (power, ctl_path,
-// shutdown_timeout, force_off, timeouts), never trusting state's power_state (a plan made with
-// -refresh=false): a VM in that state already is left as it is.
+// Update powers the VM when power changes or the state's power_state is not power (a refresh read
+// it changed outside OpenTofu, or none read it): a VM in that state already is left as it is. A
+// plan changing the rest alone (ctl_path, shutdown_timeout, force_off, timeouts) records it and
+// reaches no vCenter.
 func (r *vmPowerResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var m vmPowerModel
+	var m, prior vmPowerModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+	if m.Power.Equal(prior.Power) && prior.PowerState.Equal(m.Power) {
+		m.PowerState = prior.PowerState
+		m.ID = prior.ID
+		resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 		return
 	}
 	timeout, diags := m.Timeouts.Update(ctx, powerTimeout)
@@ -401,6 +405,6 @@ func (r *vmPowerResource) Update(ctx context.Context, req resource.UpdateRequest
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
 
-// Delete forgets the resource and runs nothing: the VM is left in its power state (the VM's own
-// resource's destroy powers it off).
+// Delete forgets the resource and reaches no vCenter: the VM is left in its power state (the VM's
+// own resource's destroy powers it off).
 func (r *vmPowerResource) Delete(context.Context, resource.DeleteRequest, *resource.DeleteResponse) {}

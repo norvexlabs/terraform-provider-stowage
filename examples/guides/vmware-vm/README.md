@@ -13,14 +13,9 @@ shuts it down cleanly and shows its address, but this root does not wait for it:
 gives the address SSH reaches (a DHCP server's name for it), else the static one.
 
 The VM's power is `stowage_vm_power` (`power`, default `on`; `stowage_vm_install`'s `power` follows
-it): `vmware/vsphere`'s `vsphere_virtual_machine` cannot power a VM off, so an installer on this
-machine does (`vm vsphere power`, reading the same `VSPHERE_*` variables). That installer must be of
-a release built by Stowage 0.61.0 or later — any such release's: the seed's `ctl_path` by default,
-else `power_ctl_path` (the seed is made once and keeps its first release's installer: a VM seeded
-from an older release needs a newer release's `stowage_vm_seed` `ctl_path` there, or a path of your
-own). The seed's `ctl_path` needs the provider's cache (the user's cache directory: `XDG_CACHE_HOME`
-or `HOME`); without one the plan is refused unless `power_ctl_path` is given (a path, never empty).
-`off` gives the guest `shutdown_timeout` (5m) to shut down, and forces the VM off when it is still
+it): `vmware/vsphere`'s `vsphere_virtual_machine` cannot power a VM off, so the provider does,
+through vCenter's API with the same `VSPHERE_*` variables (provider 0.17.0 or later: no installer,
+whatever release seeded the VM). `off` gives the guest `shutdown_timeout` (5m) to shut down, and forces the VM off when it is still
 on then (with a warning); the create and update timeouts (10m) must stay at least 1m longer. A
 change of `power` alone is an update in place of both resources. The first apply gives `on`: the
 install is made on a running VM.

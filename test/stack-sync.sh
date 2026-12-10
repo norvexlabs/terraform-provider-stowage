@@ -25,7 +25,7 @@ for f in internal/installer/testdata/machine/*.json; do
 done
 # Stowage's machine objects the provider does not decode: a new one is copied and named in
 # internal/installer/machine_test.go, or listed here.
-unread="backup-list backup-status fetch health resolve schema vm-ps vm-seed-disk-only"
+unread="backup-list backup-status capabilities fetch health resolve resolve-after schema vm-ps vm-seed-disk-only vm-vsphere-power"
 for f in "$stowage"/internal/install/testdata/machine/*.json; do
 	n=$(basename "$f" .json)
 	case " $unread " in *" $n "*) continue ;; esac

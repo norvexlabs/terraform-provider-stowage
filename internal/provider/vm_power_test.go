@@ -1,16 +1,23 @@
 package provider
 
 import (
+	"context"
+	"io"
+	"log"
 	"maps"
-	"os"
-	"path/filepath"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 
-	"github.com/norvexlabs/terraform-provider-stowage/internal/testutil"
+	"github.com/norvexlabs/terraform-provider-stowage/internal/vsphere"
+	"github.com/norvexlabs/terraform-provider-stowage/internal/vsphere/vspheretest"
 )
 
 const (
@@ -18,84 +25,80 @@ const (
 	powerUUID = "4231b0a6-1111-2222-3333-44445555aBcD"
 )
 
-// powerState is `vm vsphere power --json`'s object for state s.
-func powerState(s string, forced bool) reply {
-	f := "false"
-	if forced {
-		f = "true"
-	}
-	return reply{stdout: `{"format":1,"vm":"vm-42","uuid":"` + powerUUID + `","power_state":"` + s + `","forced":` + f + `}`}
+// inMemory serves a request with a handler, in this process: no network is reached.
+type inMemory struct{ h http.Handler }
+
+func (m inMemory) RoundTrip(r *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	m.h.ServeHTTP(rec, r)
+	return rec.Result(), nil
 }
 
-// powerHarness is a harness and stowage_vm_power, its installer a file of the test's (a Read
-// stats it), answering on and off with the state asked and a read with on.
-func powerHarness(t *testing.T) (*harness, *typed, string) {
+// powerHarness is a harness and stowage_vm_power, logging in to a fake vCenter with one VM,
+// powerVM, off, whose guest shuts down when asked.
+func powerHarness(t *testing.T) (*harness, *typed, *vspheretest.VCenter) {
 	t.Helper()
-	h := newHarness(t, nil)
-	ctl := filepath.Join(t.TempDir(), "notes-stow")
-	if err := os.WriteFile(ctl, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h.fake.set("vsphere-on", powerState("on", false))
-	h.fake.set("vsphere-off", powerState("off", false))
-	h.fake.set("vsphere-read", powerState("on", false))
-	return h, typedOf(h, "stowage_vm_power"), ctl
+	vc := &vspheretest.VCenter{User: "op@vsphere.local", Pass: "pw", VMs: map[string]*vspheretest.VM{
+		powerVM: {Name: "notes", UUID: strings.ToLower(powerUUID), Power: "POWERED_OFF", Tools: true, Shutdown: true}}}
+	base := &url.URL{Scheme: "https", Host: "vcenter.test"}
+	h := newHarnessWith(t, nil, nil, func(ctx context.Context) (*vsphere.Client, error) {
+		return vsphere.Login(ctx, base, "op@vsphere.local", "pw", &http.Client{Transport: inMemory{vc}})
+	})
+	return h, typedOf(h, "stowage_vm_power"), vc
 }
 
-func (k *typed) powerConfig(ctl, power string, extra map[string]tftypes.Value) tftypes.Value {
-	vals := map[string]tftypes.Value{"ctl_path": str(ctl), "platform": str("vmware"), "vm": str(powerVM), "vm_uuid": str(powerUUID), "power": str(power)}
+func (k *typed) powerConfig(power string, extra map[string]tftypes.Value) tftypes.Value {
+	vals := map[string]tftypes.Value{"platform": str("vmware"), "vm": str(powerVM), "vm_uuid": str(powerUUID), "power": str(power)}
 	maps.Copy(vals, extra)
 	return k.config(vals)
 }
 
-// argvOf is the only call to op, joined, its program shown as CTL; the test fails on another count.
-func argvOf(t *testing.T, h *harness, op, ctl string) string {
-	t.Helper()
-	calls := h.fake.callsOf(op)
-	if len(calls) != 1 {
-		t.Fatalf("%s: %d calls, want 1 (%v)", op, len(calls), h.fake.ops())
-	}
-	if calls[0].unset != nil {
-		t.Errorf("%s ran without %v: the environment goes whole (VSPHERE_*)", op, calls[0].unset)
-	}
-	return strings.Replace(strings.Join(calls[0].argv, " "), ctl, "CTL", 1)
+// did is the vCenter's actions since the last call, which it forgets.
+func did(vc *vspheretest.VCenter, seen *int) []string {
+	all := vc.Did()
+	d := all[*seen:]
+	*seen = len(all)
+	return d
 }
 
+// The create powers the VM through vCenter, one session closed after it: no installer runs.
 func TestVMPowerCreate(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct{ power, want string }{
-		{"on", "CTL vm vsphere power on --vm vm-42 --uuid " + powerUUID + " --timeout 10m0s --json"},
-		{"off", "CTL vm vsphere power off --vm vm-42 --uuid " + powerUUID + " --shutdown-timeout 5m --timeout 10m0s --json"},
+	for _, c := range []struct {
+		power, from string
+		want        []string
+	}{
+		{"on", "POWERED_OFF", []string{"start", "logout"}},
+		{"off", "POWERED_ON", []string{"shutdown", "logout"}},
+		{"on", "POWERED_ON", []string{"logout"}}, // in the state asked already: left
 	} {
-		h, k, ctl := powerHarness(t)
-		a := k.planApply(nil, k.powerConfig(ctl, c.power, nil))
-		if d := errorsOf(a.Diagnostics); d != "" {
-			t.Fatalf("%s: %s", c.power, d)
+		h, k, vc := powerHarness(t)
+		vc.VMs[powerVM].Power = c.from
+		a := k.planApply(nil, k.powerConfig(c.power, nil))
+		if len(a.Diagnostics) != 0 {
+			t.Fatalf("%s: %s", c.power, diagText(a.Diagnostics))
 		}
-		if got := argvOf(t, h, "vsphere-"+c.power, ctl); got != c.want {
-			t.Errorf("%s:\n got %s\nwant %s", c.power, got, c.want)
+		if got := vc.Did(); !slices.Equal(got, c.want) {
+			t.Errorf("%s from %s: %v, want %v", c.power, c.from, got, c.want)
 		}
 		at := k.attrs(a.NewState)
-		if asString(t, at["power_state"]) != c.power || asString(t, at["id"]) != powerVM || asString(t, at["shutdown_timeout"]) != "5m" || !at["force_off"].Equal(boolean(true)) {
+		if asString(t, at["power_state"]) != c.power || asString(t, at["id"]) != powerVM || asString(t, at["shutdown_timeout"]) != "5m" || !at["force_off"].Equal(boolean(true)) || !at["ctl_path"].IsNull() {
 			t.Errorf("%s: state %v", c.power, at)
 		}
-		if len(h.fake.conns) != 1 || h.fake.conns[0].Host != "" {
-			t.Errorf("%s: runs on this machine alone: %+v", c.power, h.fake.conns)
+		if len(h.fake.calls) != 0 {
+			t.Errorf("%s: an installer ran: %v", c.power, h.fake.ops())
 		}
 	}
 }
 
-// An update runs the power command for the planned power, off's settings and the update's timeout
-// passed; a plan changing power alone has nothing unknown, power_state planned as power.
+// A change of power is an update in place whose plan has nothing unknown, and powers the VM.
 func TestVMPowerUpdate(t *testing.T) {
 	t.Parallel()
-	h, k, ctl := powerHarness(t)
-	extra := map[string]tftypes.Value{"shutdown_timeout": str("90s"), "force_off": boolean(false),
-		"timeouts": fill(k.typ.AttributeTypes["timeouts"].(tftypes.Object), map[string]tftypes.Value{"update": str("20m")})}
-	state := k.planApply(nil, k.powerConfig(ctl, "on", extra)).NewState
-	h.fake.reset()
-
-	off := k.powerConfig(ctl, "off", extra)
+	_, k, vc := powerHarness(t)
+	seen := 0
+	state := k.planApply(nil, k.powerConfig("on", nil)).NewState
+	did(vc, &seen)
+	off := k.powerConfig("off", nil)
 	p := k.plan(state, off)
 	if d := errorsOf(p.Diagnostics); d != "" {
 		t.Fatal(d)
@@ -104,39 +107,66 @@ func TestVMPowerUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !pv.IsFullyKnown() || asString(t, k.attrs(p.PlannedState)["power_state"]) != "off" {
-		t.Fatalf("a power-only plan: %v", pv)
-	}
-	if len(p.RequiresReplace) != 0 {
-		t.Fatalf("power replaces: %v", p.RequiresReplace)
+	if !pv.IsFullyKnown() || asString(t, k.attrs(p.PlannedState)["power_state"]) != "off" || len(p.RequiresReplace) != 0 {
+		t.Fatalf("a power-only plan: %v %v", pv, p.RequiresReplace)
 	}
 	a := k.apply(state, p.PlannedState, off)
 	if d := errorsOf(a.Diagnostics); d != "" {
 		t.Fatal(d)
 	}
 	k.consistent(p.PlannedState, a.NewState)
-	if got, want := argvOf(t, h, "vsphere-off", ctl), "CTL vm vsphere power off --vm vm-42 --uuid "+powerUUID+" --shutdown-timeout 90s --force=false --timeout 20m0s --json"; got != want {
-		t.Errorf("off:\n got %s\nwant %s", got, want)
+	if got := did(vc, &seen); !slices.Equal(got, []string{"shutdown", "logout"}) || vc.State(powerVM) != "POWERED_OFF" {
+		t.Errorf("off: %v, %s", got, vc.State(powerVM))
 	}
-	h.fake.reset()
-	a = k.planApply(a.NewState, k.powerConfig(ctl, "on", extra))
-	if d := errorsOf(a.Diagnostics); d != "" {
-		t.Fatal(d)
+	a = k.planApply(a.NewState, k.powerConfig("on", nil))
+	if got := did(vc, &seen); errorsOf(a.Diagnostics) != "" || !slices.Equal(got, []string{"start", "logout"}) || asString(t, k.attrs(a.NewState)["power_state"]) != "on" {
+		t.Errorf("on: %s %v %v", diagText(a.Diagnostics), got, k.attrs(a.NewState))
 	}
-	if got, want := argvOf(t, h, "vsphere-on", ctl), "CTL vm vsphere power on --vm vm-42 --uuid "+powerUUID+" --timeout 20m0s --json"; got != want {
-		t.Errorf("on:\n got %s\nwant %s", got, want)
+}
+
+// A change of anything but power — ctl_path (going to null, from a state of 0.16.0, which ran an
+// installer), shutdown_timeout, force_off, the timeouts — is recorded and reaches no vCenter: no
+// session, no power action.
+func TestVMPowerUpdateOfTheRestReachesNoVCenter(t *testing.T) {
+	t.Parallel()
+	_, k, vc := powerHarness(t)
+	tt := k.typ.AttributeTypes["timeouts"].(tftypes.Object)
+	old := k.powerConfig("on", map[string]tftypes.Value{"ctl_path": str("/home/op/.cache/terraform-provider-stowage/installers/notes-stow")})
+	if ds := k.validate(old); errorsOf(ds) != "" || !strings.Contains(diagText(ds), "ctl_path is ignored") {
+		t.Fatalf("ctl_path is not deprecated: %s", diagText(ds))
 	}
-	if asString(t, k.attrs(a.NewState)["power_state"]) != "on" {
-		t.Errorf("state %v", k.attrs(a.NewState))
+	state := k.planApply(nil, old).NewState
+	seen := len(vc.Did())
+	for name, cfg := range map[string]tftypes.Value{
+		"ctl_path":         k.powerConfig("on", nil),
+		"shutdown_timeout": k.powerConfig("on", map[string]tftypes.Value{"shutdown_timeout": str("90s")}),
+		"force_off":        k.powerConfig("on", map[string]tftypes.Value{"force_off": boolean(false)}),
+		"timeouts":         k.powerConfig("on", map[string]tftypes.Value{"timeouts": fill(tt, map[string]tftypes.Value{"update": str("20m")})}),
+	} {
+		p := k.plan(state, cfg)
+		if errorsOf(p.Diagnostics) != "" || len(p.RequiresReplace) != 0 || samePlan(t, k, state, p.PlannedState) {
+			t.Fatalf("%s: not an update in place: %s %v", name, diagText(p.Diagnostics), p.RequiresReplace)
+		}
+		a := k.apply(state, p.PlannedState, cfg)
+		if errorsOf(a.Diagnostics) != "" {
+			t.Fatalf("%s: %s", name, diagText(a.Diagnostics))
+		}
+		k.consistent(p.PlannedState, a.NewState)
+		if got := did(vc, &seen); len(got) != 0 {
+			t.Errorf("%s: the update reached the vCenter: %v", name, got)
+		}
+		if name == "ctl_path" && !k.attrs(a.NewState)["ctl_path"].IsNull() {
+			t.Errorf("ctl_path: state %v", k.attrs(a.NewState))
+		}
 	}
 }
 
 // A power not known at plan leaves power_state unknown: the apply may leave either.
 func TestVMPowerUnknownPower(t *testing.T) {
 	t.Parallel()
-	_, k, ctl := powerHarness(t)
-	state := k.planApply(nil, k.powerConfig(ctl, "on", nil)).NewState
-	p := k.plan(state, k.powerConfig(ctl, "", map[string]tftypes.Value{"power": tftypes.NewValue(tftypes.String, tftypes.UnknownValue)}))
+	_, k, _ := powerHarness(t)
+	state := k.planApply(nil, k.powerConfig("on", nil)).NewState
+	p := k.plan(state, k.powerConfig("", map[string]tftypes.Value{"power": tftypes.NewValue(tftypes.String, tftypes.UnknownValue)}))
 	if d := errorsOf(p.Diagnostics); d != "" {
 		t.Fatal(d)
 	}
@@ -145,194 +175,237 @@ func TestVMPowerUnknownPower(t *testing.T) {
 	}
 }
 
-// ctl_path changes in place, and the update runs the new program; vm, vm_uuid and platform
-// replace the resource.
-func TestVMPowerChanges(t *testing.T) {
+// vm, vm_uuid and platform replace the resource.
+func TestVMPowerReplaces(t *testing.T) {
 	t.Parallel()
-	h, k, ctl := powerHarness(t)
-	state := k.planApply(nil, k.powerConfig(ctl, "on", nil)).NewState
-	h.fake.reset()
-	moved := filepath.Join(t.TempDir(), "notes-stow")
-	p := k.plan(state, k.powerConfig(moved, "on", nil))
-	if len(p.RequiresReplace) != 0 || errorsOf(p.Diagnostics) != "" {
-		t.Fatalf("ctl_path: %v %s", p.RequiresReplace, diagText(p.Diagnostics))
-	}
-	a := k.apply(state, p.PlannedState, k.powerConfig(moved, "on", nil))
-	if d := errorsOf(a.Diagnostics); d != "" {
-		t.Fatal(d)
-	}
-	if got := h.fake.callsOf("vsphere-on"); len(got) != 1 || got[0].argv[0] != moved {
-		t.Errorf("the update runs the new program: %v", got)
-	}
+	_, k, _ := powerHarness(t)
+	state := k.planApply(nil, k.powerConfig("on", nil)).NewState
 	for attr, v := range map[string]string{"vm": "vm-43", "vm_uuid": "4231b0a6-1111-2222-3333-444455556666"} {
-		p := k.plan(state, k.powerConfig(ctl, "on", map[string]tftypes.Value{attr: str(v)}))
+		p := k.plan(state, k.powerConfig("on", map[string]tftypes.Value{attr: str(v)}))
 		if len(p.RequiresReplace) != 1 || p.RequiresReplace[0].String() != tftypes.NewAttributePath().WithAttributeName(attr).String() {
 			t.Errorf("%s: requires replace %v", attr, p.RequiresReplace)
 		}
 	}
 }
 
-// A read records the state it finds: another than power is planned back; absent removes the
-// resource; an installer not on this machine reads nothing.
+// A read records the state it finds: another than power is planned back, and the update brings it
+// back; a VM gone — removed, or its moid now another VM's — removes the resource; a read that
+// fails is an error naming the VM.
 func TestVMPowerRead(t *testing.T) {
 	t.Parallel()
-	h, k, ctl := powerHarness(t)
-	cfg := k.powerConfig(ctl, "on", map[string]tftypes.Value{
-		"timeouts": fill(k.typ.AttributeTypes["timeouts"].(tftypes.Object), map[string]tftypes.Value{"read": str("2m")})})
+	_, k, vc := powerHarness(t)
+	cfg := k.powerConfig("on", nil)
 	state := k.planApply(nil, cfg).NewState
-	h.fake.reset()
-	h.fake.set("vsphere-read", powerState("suspended", false))
+	seen := len(vc.Did())
+	vc.VMs[powerVM].Power = "SUSPENDED"
 	r := k.read(state)
 	if d := errorsOf(r.Diagnostics); d != "" {
 		t.Fatal(d)
-	}
-	if got, want := argvOf(t, h, "vsphere-read", ctl), "CTL vm vsphere power --vm vm-42 --uuid "+powerUUID+" --timeout 2m0s --json"; got != want {
-		t.Errorf("read:\n got %s\nwant %s", got, want)
 	}
 	at := k.attrs(r.NewState)
 	if asString(t, at["power_state"]) != "suspended" || asString(t, at["power"]) != "on" {
 		t.Fatalf("drift: %v", at)
 	}
+	if got := did(vc, &seen); !slices.Equal(got, []string{"logout"}) {
+		t.Errorf("a read acts: %v", got)
+	}
 	p := k.plan(r.NewState, cfg)
 	if asString(t, k.attrs(p.PlannedState)["power_state"]) != "on" || samePlan(t, k, r.NewState, p.PlannedState) {
 		t.Fatalf("the drift is not planned back: %v", k.attrs(p.PlannedState))
 	}
-	h.fake.reset()
 	a := k.apply(r.NewState, p.PlannedState, cfg)
-	if errorsOf(a.Diagnostics) != "" || len(h.fake.callsOf("vsphere-on")) != 1 {
-		t.Fatalf("the update back: %s %v", diagText(a.Diagnostics), h.fake.ops())
+	if got := did(vc, &seen); errorsOf(a.Diagnostics) != "" || !slices.Equal(got, []string{"start", "logout"}) || vc.State(powerVM) != "POWERED_ON" {
+		t.Fatalf("the update back: %s %v", diagText(a.Diagnostics), got)
 	}
 
-	h.fake.set("vsphere-read", powerState("absent", false))
+	vc.VMs[powerVM].UUID = "4231b0a6-1111-2222-3333-444455556666"
+	if r := k.read(a.NewState); errorsOf(r.Diagnostics) != "" || !k.isNull(r.NewState) {
+		t.Fatalf("another VM at the moid: %s %v", diagText(r.Diagnostics), r.NewState)
+	}
+	delete(vc.VMs, powerVM)
 	if r := k.read(a.NewState); errorsOf(r.Diagnostics) != "" || !k.isNull(r.NewState) {
 		t.Fatalf("absent: %s %v", diagText(r.Diagnostics), r.NewState)
 	}
-	h.fake.set("vsphere-read", reply{exit: 1, stderr: "error: the vCenter is not reached\n"})
-	if r := k.read(a.NewState); !strings.Contains(errorsOf(r.Diagnostics), "the vCenter is not reached") {
-		t.Fatalf("a failed read: %s", diagText(r.Diagnostics))
-	}
-
-	h.fake.reset()
-	if err := os.Remove(ctl); err != nil {
-		t.Fatal(err)
-	}
-	r = k.read(a.NewState)
-	if errorsOf(r.Diagnostics) != "" || !strings.Contains(diagText(r.Diagnostics), "ctl_path is not this machine's installer") || len(h.fake.calls) != 0 {
-		t.Fatalf("an installer elsewhere: %s %v", diagText(r.Diagnostics), h.fake.ops())
-	}
-	// Not read: power_state null, the rest kept, so the plan — config naming the same missing
-	// path — updates, and the update runs its ctl_path (here, the fake's run).
-	if at := k.attrs(r.NewState); !at["power_state"].IsNull() || asString(t, at["power"]) != "on" || asString(t, at["ctl_path"]) != ctl {
-		t.Errorf("an installer elsewhere: state %v", at)
-	}
-	if p := k.plan(r.NewState, cfg); samePlan(t, k, r.NewState, p.PlannedState) || asString(t, k.attrs(p.PlannedState)["power_state"]) != "on" {
-		t.Errorf("an installer elsewhere plans no update: %v", k.attrs(p.PlannedState))
-	}
-	if err := os.Mkdir(ctl, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	r = k.read(a.NewState)
-	if d := errorsOf(r.Diagnostics); !strings.Contains(d, "ctl_path is not a program") || !strings.Contains(d, "is a directory") ||
-		!strings.Contains(d, "apply with -refresh=false") || len(h.fake.calls) != 0 {
-		t.Fatalf("a directory: %s %v", diagText(r.Diagnostics), h.fake.ops())
-	}
-
-	// A path through a file (ENOTDIR): another machine's installer, read as not there.
-	through := filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(through, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	state = k.planApply(nil, k.powerConfig(filepath.Join(through, "notes-stow"), "on", nil)).NewState
-	h.fake.reset()
-	r = k.read(state)
-	if errorsOf(r.Diagnostics) != "" || !strings.Contains(diagText(r.Diagnostics), "ctl_path is not this machine's installer") || len(h.fake.calls) != 0 || !k.attrs(r.NewState)["power_state"].IsNull() {
-		t.Fatalf("a path through a file: %s %v", diagText(r.Diagnostics), h.fake.ops())
-	}
-
-	// A path through a symlink loop (ELOOP) cannot be read: an error naming the way out.
-	loop := t.TempDir()
-	if os.Symlink(filepath.Join(loop, "b"), filepath.Join(loop, "a")) != nil || os.Symlink(filepath.Join(loop, "a"), filepath.Join(loop, "b")) != nil {
-		t.Fatal("symlinks")
-	}
-	state = k.planApply(nil, k.powerConfig(filepath.Join(loop, "a"), "on", nil)).NewState
-	h.fake.reset()
-	r = k.read(state)
-	if d := errorsOf(r.Diagnostics); !strings.Contains(d, "ctl_path cannot be read") || !strings.Contains(d, "apply with -refresh=false") || len(h.fake.calls) != 0 {
-		t.Fatalf("a symlink loop: %s %v", diagText(r.Diagnostics), h.fake.ops())
+	vc.Pass = "changed"
+	if d := errorsOf(k.read(a.NewState).Diagnostics); !strings.Contains(d, "Reading the VM's power state") || !strings.Contains(d, "logging in to vcenter.test as op@vsphere.local") || !strings.Contains(d, "UNAUTHENTICATED") {
+		t.Fatalf("a failed login: %s", d)
 	}
 }
 
-// A path this user cannot reach, as another user's 0700 home with state shared (EACCES): read as
-// not there. Root reaches every path: skipped then.
-func TestVMPowerReadAnotherUsersPath(t *testing.T) {
-	t.Parallel()
-	if os.Geteuid() == 0 {
-		t.Skip("root reaches every path")
-	}
-	h, k, _ := powerHarness(t)
-	home := filepath.Join(t.TempDir(), "home")
-	if err := os.Mkdir(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	ctl := filepath.Join(home, "notes-stow")
-	if err := os.WriteFile(ctl, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	state := k.planApply(nil, k.powerConfig(ctl, "on", nil)).NewState
-	if err := os.Chmod(home, 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(home, 0o700) })
-	h.fake.reset()
-	r := k.read(state)
-	if errorsOf(r.Diagnostics) != "" || !strings.Contains(diagText(r.Diagnostics), "permission denied") || len(h.fake.calls) != 0 || !k.attrs(r.NewState)["power_state"].IsNull() {
-		t.Fatalf("another user's path: %s %v", diagText(r.Diagnostics), h.fake.ops())
-	}
+// stalling is inMemory whose answers to the calls stall names never come: the request waits for
+// its context's end.
+type stalling struct {
+	inMemory
+	stall *atomic.Value // the path's start that stalls ("" none)
 }
 
-// A ctl_path that is a file but no program to run — not executable (EACCES, root too), or not a
-// program (ENOEXEC) — fails the refresh with the way out.
-func TestVMPowerReadNotRunnable(t *testing.T) {
+func (s stalling) RoundTrip(r *http.Request) (*http.Response, error) {
+	if p, _ := s.stall.Load().(string); p != "" && strings.HasPrefix(r.URL.Path, p) {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	}
+	return s.inMemory.RoundTrip(r)
+}
+
+// A run its timeout cuts — at the login, or at an API call after it, at a create or a read — says
+// so, naming the way out. (The plan here skips the validation that holds a create's timeout to
+// shutdown_timeout's margin.)
+func TestVMPowerTimeout(t *testing.T) {
 	t.Parallel()
-	h := newHarnessRunning(t, nil, DefaultRunner)
+	vc := &vspheretest.VCenter{User: "u", Pass: "p", VMs: map[string]*vspheretest.VM{powerVM: {Name: "notes", UUID: powerUUID, Power: "POWERED_OFF"}}}
+	var stall atomic.Value
+	stall.Store("")
+	h := newHarnessWith(t, nil, nil, func(ctx context.Context) (*vsphere.Client, error) {
+		return vsphere.Login(ctx, &url.URL{Scheme: "https", Host: "vcenter.test"}, "u", "p", &http.Client{Transport: stalling{inMemory{vc}, &stall}})
+	})
 	k := typedOf(h, "stowage_vm_power")
-	ctl := filepath.Join(t.TempDir(), "notes-stow")
-	testutil.WriteExecutable(t, ctl, "#!/bin/sh\necho '{\"format\":1,\"vm\":\"vm-42\",\"uuid\":\"u\",\"power_state\":\"on\",\"forced\":false}'\n")
-	state := k.planApply(nil, k.powerConfig(ctl, "on", nil)).NewState
-	if r := k.read(state); errorsOf(r.Diagnostics) != "" {
-		t.Fatalf("a program: %s", diagText(r.Diagnostics))
+	tt := k.typ.AttributeTypes["timeouts"].(tftypes.Object)
+	cfg := k.powerConfig("on", map[string]tftypes.Value{"timeouts": fill(tt, map[string]tftypes.Value{"create": str("50ms"), "read": str("50ms")})})
+	const cut = "context deadline exceeded (the timeout, 50ms, ran out: apply again, or give a longer one in timeouts)"
+	stall.Store("/api/vcenter/vm/" + powerVM + "/power")
+	if d := errorsOf(k.planApply(nil, cfg).Diagnostics); !strings.Contains(d, "Powering the VM on: vm-42") || !strings.Contains(d, cut) {
+		t.Errorf("a create cut off: %s", d)
 	}
-	testutil.WriteExecutable(t, ctl, "\x7fnot a program\n")
-	if d := errorsOf(k.read(state).Diagnostics); !strings.Contains(d, "exec format error") || !strings.Contains(d, "apply with -refresh=false") {
-		t.Errorf("not a program: %s", d)
+	stall.Store("")
+	state := k.planApply(nil, cfg).NewState
+	for _, p := range []string{"/api/vcenter/vm/", "/api/session"} {
+		stall.Store(p)
+		if d := errorsOf(k.read(state).Diagnostics); !strings.Contains(d, "Reading the VM's power state") || !strings.Contains(d, cut) {
+			t.Errorf("a read cut off at %s: %s", p, d)
+		}
 	}
-	if err := os.Chmod(ctl, 0o644); err != nil {
-		t.Fatal(err)
+}
+
+// The apply's failures are errors with the vCenter's reason and the way out; a failed create saves
+// nothing, a failed update keeps state as it was.
+func TestVMPowerErrors(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		vm   func(*vspheretest.VM, *vspheretest.VCenter)
+		cfg  map[string]tftypes.Value
+		want string
+	}{
+		"gone": {func(_ *vspheretest.VM, vc *vspheretest.VCenter) { delete(vc.VMs, powerVM) }, nil,
+			"Powering the VM off: the VM vm-42 (BIOS UUID " + powerUUID + ") is not on the vCenter: make the VM again, or give vm the moid"},
+		"not forced": {func(vm *vspheretest.VM, _ *vspheretest.VCenter) { vm.Tools = false },
+			map[string]tftypes.Value{"force_off": boolean(false), "shutdown_timeout": str("1ns")},
+			"vm-42 (" + powerUUID + "): the VM vm-42 was not asked to shut its guest down within 1ns (guest NOT_RUNNING): power it off in vSphere, or apply again with force_off = true"},
+		"login": {func(_ *vspheretest.VM, vc *vspheretest.VCenter) { vc.EmptyToken = true }, nil,
+			"Powering the VM off: logging in to vcenter.test as op@vsphere.local: no session token in the answer"},
+	} {
+		_, k, vc := powerHarness(t)
+		vc.VMs[powerVM].Power = "POWERED_ON"
+		on := k.planApply(nil, k.powerConfig("on", c.cfg)).NewState
+		c.vm(vc.VMs[powerVM], vc)
+		cfg := k.powerConfig("off", c.cfg)
+		p := k.plan(on, cfg)
+		a := k.apply(on, p.PlannedState, cfg)
+		if d := errorsOf(a.Diagnostics); !strings.Contains(d, c.want) {
+			t.Errorf("%s update: %q, want %q", name, d, c.want)
+		}
+		if at := k.attrs(a.NewState); asString(t, at["power"]) != "on" || asString(t, at["power_state"]) != "on" {
+			t.Errorf("%s: a failed update saves %v", name, at)
+		}
+		p = k.plan(nil, cfg)
+		if a := k.apply(nil, p.PlannedState, cfg); !strings.Contains(errorsOf(a.Diagnostics), c.want) || !k.isNull(a.NewState) {
+			t.Errorf("%s create: %s %v", name, diagText(a.Diagnostics), a.NewState)
+		}
 	}
-	if d := errorsOf(k.read(state).Diagnostics); !strings.Contains(d, "permission denied") || !strings.Contains(d, "apply with -refresh=false") {
-		t.Errorf("not executable: %s", d)
+}
+
+// A VM forced off is a warning saying why; a guest's shutdown is none.
+func TestVMPowerForced(t *testing.T) {
+	t.Parallel()
+	_, k, vc := powerHarness(t)
+	vc.VMs[powerVM].Power = "SUSPENDED"
+	a := k.planApply(nil, k.powerConfig("off", nil))
+	if errorsOf(a.Diagnostics) != "" {
+		t.Fatal(diagText(a.Diagnostics))
+	}
+	var warned bool
+	for _, d := range a.Diagnostics {
+		warned = warned || d.Severity == tfprotov6.DiagnosticSeverityWarning && d.Summary == "The VM was forced off" && strings.Contains(d.Detail, "the VM vm-42 is suspended (its guest cannot shut down): powered it off")
+	}
+	if !warned || vc.State(powerVM) != "POWERED_OFF" {
+		t.Errorf("no warning: %s", diagText(a.Diagnostics))
+	}
+	_, k, vc = powerHarness(t)
+	vc.VMs[powerVM].Power = "POWERED_ON"
+	if a := k.planApply(nil, k.powerConfig("off", nil)); len(a.Diagnostics) != 0 || vc.State(powerVM) != "POWERED_OFF" {
+		t.Errorf("a shutdown warned: %s", diagText(a.Diagnostics))
+	}
+}
+
+// A destroy forgets the resource and reaches no vCenter: the VM keeps its power.
+func TestVMPowerDeleteRunsNothing(t *testing.T) {
+	t.Parallel()
+	_, k, vc := powerHarness(t)
+	state := k.planApply(nil, k.powerConfig("on", nil)).NewState
+	seen := len(vc.Did())
+	a := k.apply(state, k.null(), tftypes.NewValue(k.typ, nil))
+	if errorsOf(a.Diagnostics) != "" || !k.isNull(a.NewState) || len(did(vc, &seen)) != 0 || vc.State(powerVM) != "POWERED_ON" {
+		t.Fatalf("destroy: %s %v %v", diagText(a.Diagnostics), a.NewState, vc.Did())
+	}
+}
+
+// The vCenter and its account are the environment's, as vmware/vsphere reads it: a variable
+// missing or malformed fails the apply naming them, and a set one reaches the vCenter, its password
+// in no state.
+func TestVMPowerEnvironment(t *testing.T) {
+	vc := &vspheretest.VCenter{User: "op@vsphere.local", Pass: "vc-s3cr3t", VMs: map[string]*vspheretest.VM{
+		powerVM: {Name: "notes", UUID: powerUUID, Power: "POWERED_OFF"}}}
+	srv := httptest.NewUnstartedServer(vc)
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0) // the unchecked certificate's refusal, expected
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	h := newHarnessRunning(t, nil, nil)
+	k := typedOf(h, "stowage_vm_power")
+	host := strings.TrimPrefix(srv.URL, "https://")
+	for _, c := range []struct {
+		env  map[string]string
+		want string
+	}{
+		{map[string]string{"VSPHERE_SERVER": ""}, "VSPHERE_SERVER \"\": the vCenter's host name or address"},
+		{map[string]string{"VSPHERE_SERVER": "https://" + host}, "no scheme or path"},
+		{map[string]string{"VSPHERE_SERVER": host, "VSPHERE_USER": ""}, "VSPHERE_USER is not set: set VSPHERE_SERVER, VSPHERE_USER and VSPHERE_PASSWORD (and VSPHERE_ALLOW_UNVERIFIED_SSL for a certificate not checked) as for vmware/vsphere"},
+		{map[string]string{"VSPHERE_SERVER": host, "VSPHERE_USER": vc.User, "VSPHERE_PASSWORD": vc.Pass, "VSPHERE_ALLOW_UNVERIFIED_SSL": "maybe"}, `VSPHERE_ALLOW_UNVERIFIED_SSL "maybe": true or false`},
+		{map[string]string{"VSPHERE_SERVER": host, "VSPHERE_USER": vc.User, "VSPHERE_PASSWORD": vc.Pass, "VSPHERE_ALLOW_UNVERIFIED_SSL": ""}, "certificate"},
+		{map[string]string{"VSPHERE_SERVER": host, "VSPHERE_USER": vc.User, "VSPHERE_PASSWORD": vc.Pass, "VSPHERE_ALLOW_UNVERIFIED_SSL": "true"}, ""},
+	} {
+		for _, v := range []string{"VSPHERE_SERVER", "VSPHERE_USER", "VSPHERE_PASSWORD", "VSPHERE_ALLOW_UNVERIFIED_SSL"} {
+			t.Setenv(v, c.env[v])
+		}
+		a := k.planApply(nil, k.powerConfig("on", nil))
+		d := errorsOf(a.Diagnostics)
+		if (c.want == "") != (d == "") || !strings.Contains(d, c.want) {
+			t.Errorf("%v: %q, want %q", c.env, d, c.want)
+		}
+		if c.want == "" && (vc.State(powerVM) != "POWERED_ON" || strings.Contains(k.text(a.NewState), vc.Pass)) {
+			t.Errorf("the run: %s, state %s", vc.State(powerVM), k.text(a.NewState))
+		}
 	}
 }
 
 func TestVMPowerValidation(t *testing.T) {
 	t.Parallel()
-	_, k, ctl := powerHarness(t)
+	_, k, _ := powerHarness(t)
 	for _, c := range []struct {
 		attr, value, want string
 	}{
 		{"platform", "vmware", ""},
 		{"platform", "truenas", `value must be one of: ["vmware"]`},
-		{"vm", "42", ""}, // the installer's to check (TestVMPowerErrors)
-		{"vm_uuid", "not-a-uuid", ""},
+		{"vm", "vm-7", ""},
+		{"vm", "42", `vm "42": the VM's managed object id, vm-<number>`},
+		{"vm_uuid", "4231B0A6-1111-2222-3333-44445555ABCD", ""},
+		{"vm_uuid", "not-a-uuid", `vm_uuid "not-a-uuid": the VM's BIOS UUID`},
 		{"power", "off", ""},
 		{"power", "suspended", `value must be one of: ["on" "off"]`},
 		{"shutdown_timeout", "1ns", ""},
 		{"shutdown_timeout", "0s", "shutdown_timeout is not past zero"},
 		{"shutdown_timeout", "-1m", "shutdown_timeout is not past zero"},
 		{"shutdown_timeout", "5 minutes", "shutdown_timeout is not a duration"},
-		{"ctl_path", "", "ctl_path"},
 	} {
-		d := errorsOf(k.validate(k.powerConfig(ctl, "on", map[string]tftypes.Value{c.attr: str(c.value)})))
+		d := errorsOf(k.validate(k.powerConfig("on", map[string]tftypes.Value{c.attr: str(c.value)})))
 		if (c.want == "") != (d == "") || !strings.Contains(d, c.want) {
 			t.Errorf("%s = %q: %q, want %q", c.attr, c.value, d, c.want)
 		}
@@ -346,7 +419,7 @@ func TestVMPowerValidation(t *testing.T) {
 				want = "shutdown_timeout leaves no time to force the VM off"
 			}
 			var got []string
-			for _, d := range k.validate(k.powerConfig(ctl, "on", map[string]tftypes.Value{"timeouts": fill(tt, map[string]tftypes.Value{op: str(v)})})) {
+			for _, d := range k.validate(k.powerConfig("on", map[string]tftypes.Value{"timeouts": fill(tt, map[string]tftypes.Value{op: str(v)})})) {
 				if d.Severity == tfprotov6.DiagnosticSeverityError {
 					got = append(got, d.Summary)
 				}
@@ -358,115 +431,11 @@ func TestVMPowerValidation(t *testing.T) {
 	}
 }
 
-// The command's refusals and failures fail the apply with its message, and an update's leaves
-// state as it was; a format this provider does not read, and a state other than the one asked, too.
-func TestVMPowerErrors(t *testing.T) {
-	t.Parallel()
-	for name, c := range map[string]struct {
-		r    reply
-		want string
-	}{
-		"refused":    {reply{exit: 3, stderr: "error: VSPHERE_SERVER is not set\n"}, "vm vsphere power refused: VSPHERE_SERVER is not set"},
-		"failed":     {reply{exit: 1, stderr: "error: vm-42: the guest's shutdown ran out of time, and --force=false\n"}, "failed (exit 1)\nerror: vm-42: the guest's shutdown ran out of time"},
-		"format 2":   {reply{stdout: `{"format":2,"power_state":"off","forced":false}`}, "format 2 is newer than this provider reads"},
-		"not json":   {reply{stdout: "vm-42: off\n"}, "breaks the machine interface"},
-		"not off":    {powerState("on", false), "The VM is not off: vm-42 reads on after power off"},
-		"old stow":   {reply{exit: 1, stderr: "error: unknown flag: --vm\n"}, "give ctl_path the installer of a release built by Stowage 0.61.0 or later"},
-		"a bad moid": {reply{exit: 3, stderr: "error: --vm \"vm-x\": not a VM's managed object id (vm-<number>)\n"}, `refused: --vm "vm-x": not a VM's managed object id`},
-		"no answer":  {reply{exit: 99, stderr: "boom"}, "Powering the VM off: vm-42 (" + powerUUID + "), with "},
-	} {
-		h, k, ctl := powerHarness(t)
-		h.fake.set("vsphere-off", c.r)
-		p := k.plan(nil, k.powerConfig(ctl, "off", nil))
-		a := k.apply(nil, p.PlannedState, k.powerConfig(ctl, "off", nil))
-		if d := errorsOf(a.Diagnostics); !strings.Contains(d, c.want) {
-			t.Errorf("%s create: %q, want %q", name, d, c.want)
-		}
-		if !k.isNull(a.NewState) {
-			t.Errorf("%s: a failed create saves state", name)
-		}
-		h.fake.set("vsphere-off", powerState("off", false))
-		state := k.planApply(nil, k.powerConfig(ctl, "on", nil)).NewState
-		h.fake.set("vsphere-off", c.r)
-		p = k.plan(state, k.powerConfig(ctl, "off", nil))
-		a = k.apply(state, p.PlannedState, k.powerConfig(ctl, "off", nil))
-		if d := errorsOf(a.Diagnostics); !strings.Contains(d, c.want) {
-			t.Errorf("%s update: %q, want %q", name, d, c.want)
-		}
-		if at := k.attrs(a.NewState); asString(t, at["power"]) != "on" || asString(t, at["power_state"]) != "on" {
-			t.Errorf("%s: a failed update saves %v", name, at)
-		}
-	}
-}
-
-// A VM forced off is a warning, with the installer's line saying why.
-func TestVMPowerForced(t *testing.T) {
-	t.Parallel()
-	h, k, ctl := powerHarness(t)
-	r := powerState("off", true)
-	r.stderr = "vm-42: VMware Tools do not run: forced off\n"
-	h.fake.set("vsphere-off", r)
-	a := k.planApply(nil, k.powerConfig(ctl, "off", nil))
-	if errorsOf(a.Diagnostics) != "" {
-		t.Fatal(diagText(a.Diagnostics))
-	}
-	var warned bool
-	for _, d := range a.Diagnostics {
-		warned = warned || d.Severity == tfprotov6.DiagnosticSeverityWarning && d.Summary == "The VM was forced off" && strings.Contains(d.Detail, "VMware Tools do not run: forced off")
-	}
-	if !warned {
-		t.Errorf("no warning: %s", diagText(a.Diagnostics))
-	}
-	h.fake.set("vsphere-off", powerState("off", false))
-	if a := k.planApply(nil, k.powerConfig(ctl, "off", nil)); len(a.Diagnostics) != 0 {
-		t.Errorf("a shutdown warned: %s", diagText(a.Diagnostics))
-	}
-}
-
-// A destroy forgets the resource and runs nothing: the VM keeps its power.
-func TestVMPowerDeleteRunsNothing(t *testing.T) {
-	t.Parallel()
-	h, k, ctl := powerHarness(t)
-	state := k.planApply(nil, k.powerConfig(ctl, "on", nil)).NewState
-	h.fake.reset()
-	a := k.apply(state, k.null(), tftypes.NewValue(k.typ, nil))
-	if errorsOf(a.Diagnostics) != "" || !k.isNull(a.NewState) || len(h.fake.calls) != 0 {
-		t.Fatalf("destroy: %s %v %v", diagText(a.Diagnostics), a.NewState, h.fake.ops())
-	}
-}
-
-// The installer runs on this machine with the provider's environment: the vCenter's variables
-// reach it, nothing else carries them.
-func TestVMPowerEnvironment(t *testing.T) {
-	t.Setenv("VSPHERE_SERVER", "vcenter.example")
-	t.Setenv("VSPHERE_PASSWORD", "vc-s3cr3t")
-	h := newHarnessRunning(t, nil, DefaultRunner)
-	k := typedOf(h, "stowage_vm_power")
-	dir := t.TempDir()
-	ctl := filepath.Join(dir, "notes-stow")
-	testutil.WriteExecutable(t, ctl, "#!/bin/sh\necho \"$VSPHERE_SERVER $VSPHERE_PASSWORD $*\" > \"$(dirname \"$0\")/seen\"\n"+
-		`echo '{"format":1,"vm":"vm-42","uuid":"u","power_state":"on","forced":false}'`+"\n")
-	a := k.planApply(nil, k.powerConfig(ctl, "on", nil))
-	if d := errorsOf(a.Diagnostics); d != "" {
-		t.Fatal(d)
-	}
-	seen, err := os.ReadFile(filepath.Join(dir, "seen"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "vcenter.example vc-s3cr3t vm vsphere power on --vm vm-42 --uuid " + powerUUID + " --timeout 10m0s --json\n"; string(seen) != want {
-		t.Errorf("the run:\n got %q\nwant %q", seen, want)
-	}
-	if strings.Contains(k.text(a.NewState), "vc-s3cr3t") {
-		t.Error("state holds the vCenter's password")
-	}
-}
-
 // The create and update timeouts must each be at least a minute longer than shutdown_timeout
 // (the installer's off refuses less), each checked once known.
 func TestVMPowerTimeoutMargin(t *testing.T) {
 	t.Parallel()
-	_, k, ctl := powerHarness(t)
+	_, k, _ := powerHarness(t)
 	tt := k.typ.AttributeTypes["timeouts"].(tftypes.Object)
 	unknown := ptr(tftypes.NewValue(tftypes.String, tftypes.UnknownValue))
 	s := func(d string) *tftypes.Value { return ptr(str(d)) }
@@ -495,7 +464,7 @@ func TestVMPowerTimeoutMargin(t *testing.T) {
 			}
 			vals["timeouts"] = fill(tt, to)
 		}
-		ds := k.validate(k.powerConfig(ctl, "off", vals))
+		ds := k.validate(k.powerConfig("off", vals))
 		var got []string
 		for _, d := range ds {
 			if d.Severity == tfprotov6.DiagnosticSeverityError && d.Summary == "shutdown_timeout leaves no time to force the VM off" {
@@ -507,11 +476,11 @@ func TestVMPowerTimeoutMargin(t *testing.T) {
 		}
 	}
 	// A timeouts block not known yet (another resource's) is checked at the apply.
-	if d := errorsOf(k.validate(k.powerConfig(ctl, "off", map[string]tftypes.Value{"shutdown_timeout": str("30m"),
+	if d := errorsOf(k.validate(k.powerConfig("off", map[string]tftypes.Value{"shutdown_timeout": str("30m"),
 		"timeouts": tftypes.NewValue(tt, tftypes.UnknownValue)}))); d != "" {
 		t.Errorf("an unknown timeouts block: %s", d)
 	}
-	d := errorsOf(k.validate(k.powerConfig(ctl, "off", map[string]tftypes.Value{"shutdown_timeout": str("10m")})))
+	d := errorsOf(k.validate(k.powerConfig("off", map[string]tftypes.Value{"shutdown_timeout": str("10m")})))
 	for _, w := range []string{"timeouts.update, default 10m0s) is 10m0s", "at least 1m0s longer than shutdown_timeout \"10m\"", "set timeouts.update to 11m0s or more, or lower shutdown_timeout to 9m0s or less"} {
 		if !strings.Contains(d, w) {
 			t.Errorf("%q lacks %q", d, w)
@@ -519,52 +488,43 @@ func TestVMPowerTimeoutMargin(t *testing.T) {
 	}
 	// No hint a timeout cannot take: a timeout of 1m or less (no shutdown_timeout fits), a
 	// shutdown_timeout no timeout exceeds by 1m (the largest durations, compared without a sum).
-	d = errorsOf(k.validate(k.powerConfig(ctl, "off", map[string]tftypes.Value{"shutdown_timeout": str("30s"),
+	d = errorsOf(k.validate(k.powerConfig("off", map[string]tftypes.Value{"shutdown_timeout": str("30s"),
 		"timeouts": fill(tt, map[string]tftypes.Value{"create": str("1m")})})))
 	if !strings.Contains(d, "set timeouts.create to 1m30s or more.") || strings.Contains(d, "lower") {
 		t.Errorf("a 1m timeout: %q", d)
 	}
-	d = errorsOf(k.validate(k.powerConfig(ctl, "off", map[string]tftypes.Value{"shutdown_timeout": str("2562047h47m")})))
+	d = errorsOf(k.validate(k.powerConfig("off", map[string]tftypes.Value{"shutdown_timeout": str("2562047h47m")})))
 	if !strings.Contains(d, "lower shutdown_timeout to 9m0s or less.") || strings.Contains(d, "set timeouts") || strings.Count(d, "leaves no time") != 2 {
 		t.Errorf("the largest shutdown_timeout: %q", d)
 	}
 	// Neither alone fits: both named, a pair that does.
-	d = errorsOf(k.validate(k.powerConfig(ctl, "off", map[string]tftypes.Value{"shutdown_timeout": str("2562047h47m"),
+	d = errorsOf(k.validate(k.powerConfig("off", map[string]tftypes.Value{"shutdown_timeout": str("2562047h47m"),
 		"timeouts": fill(tt, map[string]tftypes.Value{"create": str("30s")})})))
 	if !strings.Contains(d, "The create timeout") || !strings.Contains(d, "lower shutdown_timeout and set timeouts.create to at least 1m0s more (shutdown_timeout 5m and timeouts.create 10m0s, say).") {
 		t.Errorf("a 30s timeout, the largest shutdown_timeout: %q", d)
 	}
 	// A longer timeout is offered only when it is one taken (not past the longest).
-	for shutdown, raise := range map[string]bool{"2562047h45m46s": true, "2562047h45m47s": false} {
-		d := errorsOf(k.validate(k.powerConfig(ctl, "off", map[string]tftypes.Value{"shutdown_timeout": str(shutdown)})))
+	for shutdown, raise := range map[string]bool{"2562047h46m16s": true, "2562047h46m17s": false} {
+		d := errorsOf(k.validate(k.powerConfig("off", map[string]tftypes.Value{"shutdown_timeout": str(shutdown)})))
 		if strings.Contains(d, "set timeouts.create to") != raise || !strings.Contains(d, "lower shutdown_timeout to 9m0s or less") {
 			t.Errorf("shutdown_timeout %s: %q", shutdown, d)
 		}
 	}
-	// The longest timeout: the provider's wait past it must not wrap around.
-	for _, op := range []string{"create", "read", "update"} {
-		for v, want := range map[string]bool{"2562047h46m46s": false, "2562047h46m47s": true} {
-			d := errorsOf(k.validate(k.powerConfig(ctl, "off", map[string]tftypes.Value{"timeouts": fill(tt, map[string]tftypes.Value{op: str(v)})})))
-			if strings.Contains(d, "timeouts."+op+" is too long") != want || !want && d != "" {
-				t.Errorf("timeouts.%s %s: %q", op, v, d)
-			}
-		}
-	}
-	if d := errorsOf(k.validate(k.powerConfig(ctl, "off", map[string]tftypes.Value{"shutdown_timeout": str("5m"),
+	if d := errorsOf(k.validate(k.powerConfig("off", map[string]tftypes.Value{"shutdown_timeout": str("5m"),
 		"timeouts": fill(tt, map[string]tftypes.Value{"create": str("-2562047h47m16s"), "update": str("20m")})}))); !strings.Contains(d, "timeouts.create is not past zero") || strings.Contains(d, "leaves no time") {
 		t.Errorf("the least create timeout: %q", d)
 	}
 	// shutdown_timeout left out is its default, 5m, at validation too.
 	for create, want := range map[string]bool{"6m": false, "5m59s": true} {
-		d := errorsOf(k.validate(k.powerConfig(ctl, "off", map[string]tftypes.Value{
+		d := errorsOf(k.validate(k.powerConfig("off", map[string]tftypes.Value{
 			"timeouts": fill(tt, map[string]tftypes.Value{"create": str(create)})})))
 		if strings.Contains(d, "The create timeout") != want {
 			t.Errorf("shutdown_timeout left out, create %s: %q", create, d)
 		}
 	}
 	// The apply's validation refuses it too, the run never made.
-	h, k, ctl := powerHarness(t)
-	cfg := k.powerConfig(ctl, "off", map[string]tftypes.Value{"shutdown_timeout": str("10m")})
+	h, k, _ := powerHarness(t)
+	cfg := k.powerConfig("off", map[string]tftypes.Value{"shutdown_timeout": str("10m")})
 	if a := k.planApplyChecked(cfg); !strings.Contains(errorsOf(a), "leaves no time") || len(h.fake.calls) != 0 {
 		t.Errorf("apply: %s %v", errorsOf(a), h.fake.ops())
 	}

@@ -492,40 +492,8 @@ run "nic_macs_without_seed_nics" {
   }
 }
 
-# No user cache directory: the seed keeps no installer, and the power has none to run.
-run "no_installer" {
-  command = plan
-  override_resource {
-    target = stowage_vm_seed.vm
-    values = {
-      id               = "SHA256:x"
-      short_name       = "notes"
-      version          = "1.0.0"
-      ctl_path         = null
-      known_hosts_line = "vm-seed-host-key ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOOPObYysKrGfdSCx6n8K+NsxHbizEZBwOJgzyzElXSO"
-      user_data        = "#cloud-config\n"
-      disk             = { vmware = { format = "ova", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 64, disk_gib = 64, cloud_image = null } }
-      disk_file        = { path = "/d/n.ova", format = "ova", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 64, disk_gib = 64 }
-      app_gib          = 20
-      nics             = {}
-      size = {
-        cpus       = { min = 1, recommended = 2 }
-        memory_mib = { min = 1024, recommended = 4096 }
-        app_gib    = { min = 4, recommended = 20 }
-      }
-      firewall = {
-        ssh_sources = ["0.0.0.0/0"]
-        open_ports = [
-          { protocol = "tcp", port = 443, sources = ["0.0.0.0/0", "::/0"] },
-        ]
-      }
-    }
-  }
-  expect_failures = [stowage_vm_power.vm]
-}
-
-# The runs below share the state of one made (mocked) root: a power change, an installer of
-# another release, and a change of the VM while it is off. That such a change makes stowage_vm_power
+# The runs below share the state of one made (mocked) root: a power change, and a change of the VM
+# while it is off. That such a change makes stowage_vm_power
 # again (replace_triggered_by) and that a power plan leaves the VM as it is, a mock cannot show
 # (it gives a resource new computed values at every plan): examples_test.go's
 # TestVMwareGuidePowerFollowsTheVM checks the root's text.
@@ -539,29 +507,9 @@ run "the_power" {
     power = "off"
   }
   assert {
-    condition     = stowage_vm_power.vm.power == "off" && stowage_vm_install.vm.power == "off" && stowage_vm_power.vm.platform == "vmware" && stowage_vm_power.vm.ctl_path == "/cache/notes-stow"
-    error_message = "the power from var.power, by the seed's installer"
+    condition     = stowage_vm_power.vm.power == "off" && stowage_vm_install.vm.power == "off" && stowage_vm_power.vm.platform == "vmware"
+    error_message = "the power from var.power"
   }
-}
-
-run "another_installer" {
-  command = plan
-  variables {
-    power          = "off"
-    power_ctl_path = "/cache/newer/notes-stow"
-  }
-  assert {
-    condition     = stowage_vm_power.vm.ctl_path == "/cache/newer/notes-stow"
-    error_message = "power_ctl_path runs instead of the seed's installer"
-  }
-}
-
-run "an_empty_installer_path" {
-  command = plan
-  variables {
-    power_ctl_path = ""
-  }
-  expect_failures = [var.power_ctl_path]
 }
 
 run "a_change_while_off" {

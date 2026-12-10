@@ -42,12 +42,6 @@ func (c call) op() string {
 		return "?"
 	}
 	switch c.argv[2] {
-	case "vsphere":
-		// <ctl> vm vsphere power [on|off] --vm …: stowage_vm_power's, run on this machine.
-		if len(c.argv) > 4 && (c.argv[4] == "on" || c.argv[4] == "off") {
-			return "vsphere-" + c.argv[4]
-		}
-		return "vsphere-read"
 	case installer.FetchScript:
 		return "fetch"
 	case installer.ToolsScript:
@@ -464,6 +458,12 @@ func newHarness(t *testing.T, providerConfig map[string]tftypes.Value) *harness 
 // newHarnessRunning is newHarness whose runs are made by run (nil: the fake's).
 func newHarnessRunning(t *testing.T, providerConfig map[string]tftypes.Value, run RunnerFactory) *harness {
 	t.Helper()
+	return newHarnessWith(t, providerConfig, run, nil)
+}
+
+// newHarnessWith is newHarnessRunning logging in to vCenter with vs (nil: the environment's).
+func newHarnessWith(t *testing.T, providerConfig map[string]tftypes.Value, run RunnerFactory, vs VSphereLogin) *harness {
+	t.Helper()
 	f := newFake()
 	if run == nil {
 		run = f.factory
@@ -477,7 +477,7 @@ func newHarnessRunning(t *testing.T, providerConfig map[string]tftypes.Value, ru
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { noneLeft(t, tmp); noneLeft(t, runs) })
-	srv, err := providerserver.NewProtocol6WithError(newIn("test", run, time.Millisecond, tmp, cache, f)())()
+	srv, err := providerserver.NewProtocol6WithError(newIn("test", run, time.Millisecond, tmp, cache, f, vs)())()
 	if err != nil {
 		t.Fatal(err)
 	}

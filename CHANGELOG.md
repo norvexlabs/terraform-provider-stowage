@@ -3,6 +3,25 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
+## [0.17.0]
+
+### Changed
+
+- `stowage_vm_power` powers the VM itself, through vCenter's REST API (vCenter 7.0 Update 2 or
+  later), with the same `VSPHERE_*` variables: no installer runs, so a VM seeded from any release —
+  one built before Stowage 0.61.0 included — is powered the same way, and nothing about it depends
+  on a release staying fetchable. `vm` and `vm_uuid` are now checked at validation. An update
+  reaches vCenter only when `power` changes or a refresh read another state: a plan changing only
+  `shutdown_timeout`, `force_off`, the timeouts or `ctl_path` records it and leaves the VM alone.
+  An operation its timeout ends says so.
+
+### Deprecated
+
+- `stowage_vm_power`'s `ctl_path`: ignored, with a warning while it is set; remove it. A state
+  made by 0.16.0 needs no upgrade: the plan that takes it out is an update in place that leaves
+  the VM's power as it is. The `vmware-vm` guide drops it, and its `power_ctl_path` variable, and
+  needs this release.
+
 ## [0.16.0] - 2026-12-08
 
 ### Added

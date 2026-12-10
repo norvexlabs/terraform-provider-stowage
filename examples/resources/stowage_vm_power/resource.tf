@@ -1,7 +1,6 @@
-# The VM's power, on or off, kept by the release's installer on this machine: vmware/vsphere's
-# vsphere_virtual_machine cannot power its VM off.
+# The VM's power, on or off, kept by the provider through vCenter's API (VSPHERE_* variables):
+# vmware/vsphere's vsphere_virtual_machine cannot power its VM off.
 resource "stowage_vm_power" "vm" {
-  ctl_path = stowage_vm_seed.vm.ctl_path
   platform = "vmware"
   vm       = vsphere_virtual_machine.vm.moid
   vm_uuid  = vsphere_virtual_machine.vm.id

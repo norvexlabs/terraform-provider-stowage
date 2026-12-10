@@ -92,6 +92,8 @@ type Data struct {
 	PublicKeys map[string][]byte
 	// PublicKeysKnown is false while public_keys is not known yet.
 	PublicKeysKnown bool
+	// VSphere opens a session with the vCenter stowage_vm_power acts on.
+	VSphere VSphereLogin
 	// Kits are the kits stowage_kit issued in this process, which the ephemeral stowage_kit
 	// hands on. Nil in a Data no provider made.
 	Kits *kitStash
@@ -181,6 +183,7 @@ type stowageProvider struct {
 	tmp        string
 	cache      string
 	installers InstallerSource
+	vsphere    VSphereLogin
 	// kits are the process's: the kits stowage_kit issued.
 	kits kitStash
 }
@@ -208,7 +211,7 @@ func NewWithRunner(version string, f RunnerFactory) func() provider.Provider {
 }
 
 func newWithPoll(version string, f RunnerFactory, poll time.Duration) func() provider.Provider {
-	return newIn(version, f, poll, "", defaultCache(), nil)
+	return newIn(version, f, poll, "", defaultCache(), nil, nil)
 }
 
 // defaultCache is the provider's cache of installers: the user's cache directory's
@@ -222,10 +225,14 @@ func defaultCache() string {
 }
 
 // newIn is newWithPoll whose Kubernetes runs make their private directories in tmp, keeping the
-// installers in cache, read by src (nil: the registry's).
-func newIn(version string, f RunnerFactory, poll time.Duration, tmp, cache string, src InstallerSource) func() provider.Provider {
+// installers in cache, read by src (nil: the registry's), logging in to vCenter with vs (nil: the
+// environment's, vsphereFromEnv).
+func newIn(version string, f RunnerFactory, poll time.Duration, tmp, cache string, src InstallerSource, vs VSphereLogin) func() provider.Provider {
+	if vs == nil {
+		vs = vsphereFromEnv
+	}
 	return func() provider.Provider {
-		return &stowageProvider{version: version, newRunner: f, poll: poll, tmp: tmp, cache: cache, installers: src}
+		return &stowageProvider{version: version, newRunner: f, poll: poll, tmp: tmp, cache: cache, installers: src, vsphere: vs}
 	}
 }
 
@@ -332,6 +339,7 @@ func (p *stowageProvider) Configure(ctx context.Context, req provider.ConfigureR
 		PublicKeys:      keys,
 		PublicKeysKnown: wholyKnown(m.PublicKeys),
 		Kits:            &p.kits,
+		VSphere:         p.vsphere,
 	}
 	resp.ResourceData = d
 	resp.DataSourceData = d

@@ -58,8 +58,9 @@ what waits for a proof is in [TODO.md](TODO.md). Not in a registry yet: [install
   alone), read from the registry and checked as [trust](docs/guides/trust.md) says (the provider's
   `public_keys`, the keys of the release installed). The Kubernetes target
   also needs `helm` ≥ 3.14 (the installer checks the version) and `kubectl` on `PATH`.
-  `stowage_vm_power` runs the program `stowage_vm_seed` keeps (`ctl_path`) here too, with the
-  provider's environment (the vCenter's `VSPHERE_*` variables).
+- `stowage_vm_power` needs no installer: the provider powers the VM through vCenter's API, from
+  this machine, reading the vCenter and its account from the `VSPHERE_*` variables as
+  `vmware/vsphere` does.
 - Reads installers made by **Stowage 0.35.0 or later** (machine interface format 1); the 0.40.0
   values (`pull_login`, `acme_ca_root`, the seed's `size` and `firewall`) from Stowage 0.40.0.
 
@@ -138,7 +139,7 @@ Generated from the schema, the templates and the examples (`make docs`) into [do
 | [`stowage_kubernetes_install`](docs/resources/kubernetes_install.md) | a helm release on a cluster |
 | [`stowage_vm_install`](docs/resources/vm_install.md) | the install on a Kairos VM: its keys, `interfaces`, `platform`, SSH's sources (`ssh_allow`), its `power` |
 | [`stowage_vm_seed`](docs/resources/vm_seed.md) | a Kairos VM's first-boot material, generated once: `ctl_path`, `size`, `firewall`, `stowage_version` (the Stowage that built its OS), and `netboot` for bare metal booted from the network (`metal-ipxe`, `base_url`) |
-| [`stowage_vm_power`](docs/resources/vm_power.md) | a vSphere VM's power, on or off, updated in place by the release's installer on this machine (`vm vsphere power`, Stowage 0.61.0 or later): `power`, `power_state` |
+| [`stowage_vm_power`](docs/resources/vm_power.md) | a vSphere VM's power, on or off, updated in place by the provider through vCenter's API (`VSPHERE_*` variables; no installer, any release): `power`, `power_state` |
 | [`stowage_kit`](docs/resources/kit.md) and the [ephemeral `stowage_kit`](docs/ephemeral-resources/kit.md) | a handoff kit issued by an install (`kit create --json`), kept in the provider's process and handed to `kit_wo` in the same apply: never in a file of the root, state or plan |
 | [`stowage_kit_take`](docs/resources/kit_take.md) | a kit taken by an install that exists (its re-run's `--kit`) |
 | [`stowage_kit_check`](docs/resources/kit_check.md) | the issuer's `kit check`, tried until it answers: `proven` |

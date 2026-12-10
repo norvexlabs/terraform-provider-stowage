@@ -532,7 +532,7 @@ func TestSeedNetboot(t *testing.T) {
 func (s *seedHarness) otherMachine(cache string, config map[string]tftypes.Value,
 	get func(context.Context, string, fetch.Options) (*fetch.Installer, error), verify func(context.Context, string, fetch.Options) error) tfprotov6.ProviderServer {
 	s.t.Helper()
-	srv, err := providerserver.NewProtocol6WithError(newIn("test", s.fake.factory, time.Millisecond, s.t.TempDir(), cache, nativeSource{get: get, verify: verify})())()
+	srv, err := providerserver.NewProtocol6WithError(newIn("test", s.fake.factory, time.Millisecond, s.t.TempDir(), cache, nativeSource{get: get, verify: verify}, nil)())()
 	if err != nil {
 		s.t.Fatal(err)
 	}
