@@ -37,11 +37,11 @@ finished item is deleted, not ticked.
      ed25519 key alone. The `known_hosts` parser already takes `ecdsa-sha2-nistp384`
      (`internal/target/ssh.go:50-52`).
    - **How:** pin `public_key_p384` by default whenever the VM reports it, the seed's pin
-     included. A VM that reports none keeps the ed25519 pin, and the provider says so. This ships
+     included, and nothing else: a VM that reports none (made before Stowage 0.56) is
+     refused, naming the upgrade that adds the key. This ships
      in the provider release that follows Stowage 0.64.0; the module then raises its floors.
    - **Test:** a new VM is pinned to P-384 and re-read after a reboot. A VM pinned to ed25519
-     moves to P-384 once it reports the key. A VM with no `public_key_p384` keeps ed25519, which
-     is said.
+     moves to P-384 once it reports the key. A VM with no `public_key_p384` is refused, named.
 
 ## Should
 
