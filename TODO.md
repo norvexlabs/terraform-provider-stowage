@@ -36,7 +36,11 @@ finished item is deleted, not ticked.
    - Today `HostKey` and `RetireHostKey` (`internal/installer/vm.go:665-677`, `:770`) read the
      ed25519 key alone. The `known_hosts` parser already takes `ecdsa-sha2-nistp384`
      (`internal/target/ssh.go:50-52`).
-   - **How:** pin `public_key_p384` by default whenever the VM reports it, the seed's pin
+   - **Agility:** Stowage 0.64.0 reports `host_keys`, a list of `{type, public_key,
+     known_hosts_line, fingerprint}`, in place of the per-algorithm fields. The provider pins the
+     first type of one preference list (`ecdsa-sha2-nistp384` today) that the VM reports, so a new
+     key type is one list entry, not a new attribute.
+   - **How:** pin the P-384 entry by default whenever the VM reports it, the seed's pin
      included, and nothing else: a VM that reports none (made before Stowage 0.56) is
      refused, naming the upgrade that adds the key. This ships
      in the provider release that follows Stowage 0.64.0; the module then raises its floors.
