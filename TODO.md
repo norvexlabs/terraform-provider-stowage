@@ -47,9 +47,10 @@ finished item is deleted, not ticked.
 1. **Published modules per platform**: `terraform-<target>-stowage-vm`, one repository per platform
    (the OpenTofu registry's naming), extracted from `examples/guides/<platform>-vm` once each is
    proven, each submitted through the registry's form.
-2. **TrueNAS without the stopgap**: once `truenas/truenas` writes a file to the host, converts an
-   image into a zvol and stops a VM before deleting its devices, the TrueNAS root drops Stowage's
-   `vm truenas` steps (they are Stowage's TODO too).
+2. **TrueNAS without the stopgap**: once `truenas/truenas` writes a file to the host and converts
+   an image into a zvol, the TrueNAS root drops Stowage's `vm truenas import-image|seed` steps
+   (they are Stowage's TODO too); once it stops a VM before deleting its devices, the root drops
+   `stowage_truenas_vm_stop`, and the provider deprecates it.
 3. **Bare metal booted from the network on i3D.net** (blocked: an i3D.net account): a guide root
    `examples/guides/i3d-metal`, `stowage_vm_seed` with `platform = "metal-ipxe"`, its `netboot`
    files served at `base_url`, and the server made by `i3dnet/i3dnet` with `os.ipxe_script_url`

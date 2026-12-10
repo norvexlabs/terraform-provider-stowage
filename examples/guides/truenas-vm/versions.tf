@@ -12,13 +12,14 @@ terraform {
     }
     stowage = {
       source  = "norvexlabs/stowage"
-      version = "~> 0.3"
+      version = "~> 0.17"
     }
   }
 }
 
 # The API's endpoint and key come from TRUENAS_ENDPOINT (wss://<host>/api/current) and
-# TRUENAS_API_KEY: never from a file here. The Stowage steps read the same variables.
+# TRUENAS_API_KEY: never from a file here. The Stowage steps and stowage_truenas_vm_stop read the
+# same variables.
 provider "truenas" {
   insecure = var.insecure
 }

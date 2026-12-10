@@ -5,10 +5,11 @@ the VM from it, and `stowage_vm_install` waits for its first boot, gives it what
 (secret inputs, a registry login, a kit), retires the one-time host key and keeps the install
 (upgrades, rollbacks, re-runs). Copy it into a root of your own.
 
-**Proven**: applied for real on TrueNAS SCALE with `truenas/truenas` 1.9.1 by `make acc-vm` (create, its first install with a registry login and a secret input over SSH, no drift after the apply, a re-run, an upgrade and a rollback, an import, a destroy refused by `deletion_protection`, then the destroy, nothing left on TrueNAS). The `vm truenas` steps are a stopgap of Stowage's until `truenas/truenas` writes a file to the host, converts an image into a zvol and stops a VM before deleting its devices. Not proven yet: `extra_nics` (TODO.md).
+**Proven**: applied for real on TrueNAS SCALE with `truenas/truenas` 1.9.1 by `make acc-vm` (create, its first install with a registry login and a secret input over SSH, no drift after the apply, a re-run, an upgrade and a rollback, an import, a destroy refused by `deletion_protection`, then the destroy, nothing left on TrueNAS). The `vm truenas` steps are a stopgap of Stowage's until `truenas/truenas` writes a file to the host and converts an image into a zvol; `stowage_truenas_vm_stop` stops the VM before its devices are deleted until `truenas/truenas` does. Not proven yet: `extra_nics` (TODO.md).
 
 Needs: `TRUENAS_ENDPOINT` (`wss://<host>/api/current`) and `TRUENAS_API_KEY` in the environment, for the
-provider and the Stowage steps; `insecure = true` for TrueNAS's self-signed certificate; `xorriso` and
+providers and the Stowage steps; `insecure = true` for TrueNAS's self-signed certificate, with
+`TRUENAS_INSECURE_SKIP_VERIFY=1` exported for `stowage_truenas_vm_stop`; `xorriso` and
 `jq` on this machine (the seed ISO, `seed-iso.sh`).
 
 ```bash

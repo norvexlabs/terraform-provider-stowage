@@ -2,55 +2,51 @@ package provider
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
-
-	"github.com/norvexlabs/terraform-provider-stowage/internal/testutil"
 )
 
-// destroyStep is the TrueNAS guide's destroy-time step: the command of its `when = destroy`
-// provisioner, the heredoc's indentation taken off.
-func destroyStep(t *testing.T) string {
-	t.Helper()
+// The TrueNAS guide stops its VM before its devices go: stowage_truenas_vm_stop depends on every
+// truenas_vm_device the guide declares (OpenTofu destroys a resource before those it depends on),
+// is made again with a new disk image (the old devices go then), and truenas_vm_power depends on
+// it; no destroy-time provisioner runs an installer. A mock cannot show a destroy's order
+// (tests/plan.tftest.hcl).
+func TestTrueNASGuideStopsBeforeTheDevices(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile("../../examples/guides/truenas-vm/main.tf")
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`(?s)when\s+=\s+destroy\s+command\s+=\s+<<-EOT\n(.*?)\n\s*EOT`).FindStringSubmatch(string(b))
-	if m == nil {
-		t.Fatal("no destroy-time heredoc in the TrueNAS guide")
+	tf := uncommented(string(b))
+	stop := tfBlock(t, tf, `resource "stowage_truenas_vm_stop" "vm" {`)
+	deps := regexp.MustCompile(`(?m)^\s*depends_on\s*=\s*\[([^\]]*)\]`).FindStringSubmatch(stop)
+	if deps == nil {
+		t.Fatal("stowage_truenas_vm_stop has no depends_on")
 	}
-	lines := strings.Split(m[1], "\n")
-	indent := len(lines[0]) - len(strings.TrimLeft(lines[0], " "))
-	for i, l := range lines {
-		lines[i] = strings.TrimPrefix(l, strings.Repeat(" ", indent))
+	var named []string
+	for _, d := range strings.Split(deps[1], ",") {
+		named = append(named, strings.TrimSpace(d))
 	}
-	return strings.Join(lines, "\n")
-}
-
-// The TrueNAS guide's destroy step refuses, naming how to fetch it again, an installer that is
-// not on this machine; one that is, it runs.
-func TestTrueNASDestroyStepNeedsItsInstaller(t *testing.T) {
-	t.Parallel()
-	step := destroyStep(t)
-	dir := t.TempDir()
-	run := func(ctl string) (string, error) {
-		cmd := exec.Command("sh", "-c", step)
-		cmd.Env = append(os.Environ(), "CTL="+ctl, "VM_ID=7")
-		out, err := cmd.CombinedOutput()
-		return string(out), err
+	devices := regexp.MustCompile(`(?m)^resource "truenas_vm_device" "([^"]+)"`).FindAllStringSubmatch(tf, -1)
+	if len(devices) == 0 {
+		t.Fatal("no truenas_vm_device in the guide")
 	}
-	out, err := run(filepath.Join(dir, "gone-stow"))
-	if err == nil || !strings.Contains(out, "is not on this machine") || !strings.Contains(out, "tofu apply -refresh-only") {
-		t.Fatalf("a missing installer: %v %q", err, out)
+	for _, d := range devices {
+		if !slices.Contains(named, "truenas_vm_device."+d[1]) {
+			t.Errorf("stowage_truenas_vm_stop does not depend on truenas_vm_device.%s: its destroy may come after that device's", d[1])
+		}
 	}
-	ctl := filepath.Join(dir, "notes-stow")
-	testutil.WriteExecutable(t, ctl, "#!/bin/sh\necho \"ran $* for $VM_ID\"\n")
-	if out, err := run(ctl); err != nil || strings.TrimSpace(out) != "ran vm truenas stop for 7" {
-		t.Fatalf("the installer there: %v %q", err, out)
+	if !regexp.MustCompile(`replace_triggered_by\s*=\s*\[terraform_data\.image_digest\]`).MatchString(stop) {
+		t.Error("stowage_truenas_vm_stop is not made again with a new disk image: the old disk device would go with the VM running")
+	}
+	if !strings.Contains(tfBlock(t, tf, `resource "truenas_vm_power" "vm" {`), "depends_on = [stowage_truenas_vm_stop.vm]") {
+		t.Error("truenas_vm_power does not depend on stowage_truenas_vm_stop")
+	}
+	if regexp.MustCompile(`when\s*=\s*destroy`).MatchString(tf) {
+		t.Error("a destroy-time provisioner in the TrueNAS guide")
 	}
 }
 

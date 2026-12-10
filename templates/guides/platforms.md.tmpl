@@ -73,20 +73,20 @@ again) and then removes the VM.
 ## TrueNAS
 
 `truenas/truenas` declares the VM, its devices, its power, its zvol and a staging dataset. What it
-cannot declare yet — a file put on the host, a disk image written into a zvol, a VM stopped before
-its devices are deleted — goes through Stowage's documented stopgap steps, run by `local-exec`
-with the release's installer for this machine, `stowage_vm_seed`'s `ctl_path`: `vm truenas
+cannot declare yet goes through the stowage provider. At the create, a file put on the host and a
+disk image written into a zvol go through Stowage's documented stopgap steps, run by `local-exec`
+with the creating release's installer for this machine, `stowage_vm_seed`'s `ctl_path`: `vm truenas
 import-image` (the disk into a fresh zvol, by its digest; a zvol holding it already is left as it
-is), `vm truenas seed` (the seed ISO, named by its digest) and, at destroy, `vm truenas stop` (the
-VM stopped before its devices go: the path its last apply recorded runs, so the step first checks the
-installer is on this machine — the provider's cache keeps the last eight installers used (and every one used within the hour), and a
-destroy's refresh of `stowage_vm_seed` fetches it again — and otherwise fails naming `tofu apply
--refresh-only`, from another machine `tofu apply`). They read `TRUENAS_ENDPOINT` and `TRUENAS_API_KEY` as the
-provider does: no credential enters the state. A new disk image (a new seed) replaces the zvol,
-its device and the stop step, the VM stopped first. `truenas_vm_power`'s `restart_triggers`
-restart the VM when what it reads at boot changes: a NIC added (`extra_nics`, which
-`stowage_vm_install`'s `interfaces` then names), the disk, the seed, the size. The steps go once
-`truenas/truenas` covers the three.
+is) and `vm truenas seed` (the seed ISO, named by its digest). At the destroy,
+`stowage_truenas_vm_stop` stops the VM before its devices are deleted, through TrueNAS's API, with no
+installer: TrueNAS refuses to delete a running VM's device, and `truenas_vm_power` leaves the VM
+running when it is destroyed (`truenas/truenas` has no stop before a delete: 1.9.3, its latest release,
+as 1.9.1, which the guide pins). All of them read
+`TRUENAS_ENDPOINT` and `TRUENAS_API_KEY`, as `truenas/truenas` does, and
+`TRUENAS_INSECURE_SKIP_VERIFY`, which it does not (export it with `insecure = true`): no credential enters the state. A new disk image (a new seed) replaces the zvol, its device and `stowage_truenas_vm_stop`,
+the VM stopped first. `truenas_vm_power`'s `restart_triggers` restart the VM when what it reads at
+boot changes: a NIC added (`extra_nics`, which `stowage_vm_install`'s `interfaces` then names), the
+disk, the seed, the size. The steps go once `truenas/truenas` covers them.
 
 {{ tffile "examples/guides/truenas-vm/main.tf" }}
 

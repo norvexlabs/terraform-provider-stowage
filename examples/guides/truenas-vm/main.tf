@@ -2,11 +2,12 @@
 # (truenas/truenas) from stowage_vm_seed, then installed and kept by stowage_vm_install.
 #
 # truenas/truenas declares the VM, its devices, its power, its zvol and a staging dataset. What it
-# cannot declare — the disk's bytes into the zvol, the seed's file on the host, the VM stopped
-# before its devices are deleted — goes through Stowage's stopgap steps, `<short>-stow vm truenas
-# import-image|seed|stop`, run by local-exec with the release's installer (stowage_vm_seed.ctl_path);
-# they read the API's endpoint and key from the environment as the provider does, so no credential
-# enters the state.
+# cannot declare goes through the stowage provider: the disk's bytes into the zvol and the seed's
+# file on the host by Stowage's stopgap steps at the create, `<short>-stow vm truenas
+# import-image|seed`, run by local-exec with the creating release's installer
+# (stowage_vm_seed.ctl_path); the VM stopped before its devices are deleted by
+# stowage_truenas_vm_stop. Each reads the API's endpoint and key from the environment as
+# truenas/truenas does, so no credential enters the state.
 
 locals {
   base = "${var.pool}/${var.parent_dataset}/${lower(var.name)}"
@@ -93,7 +94,7 @@ resource "truenas_dataset" "staging" {
 }
 
 # The disk image's digest: a new image is a new disk. It replaces the zvol, the disk device and
-# terraform_data.stop, so the VM is stopped before the old device and zvol go, the image is written
+# stowage_truenas_vm_stop, so the VM is stopped before the old device and zvol go, the image is written
 # into a fresh zvol, and the device made again after it.
 resource "terraform_data" "image_digest" {
   input = local.seed.disk_file.sha256
@@ -245,37 +246,15 @@ resource "truenas_vm_device" "seed" {
   })
 }
 
-# Destroyed before the devices, which it depends on: TrueNAS refuses to delete a running VM's
-# device, and truenas_vm_power's delete leaves the VM running.
-resource "terraform_data" "stop" {
-  input = {
-    vm_id    = tostring(truenas_vm.vm.id)
-    ctl      = local.seed.ctl_path
-    insecure = var.insecure ? "1" : "0"
-  }
+# Stops the VM when destroyed, before the devices, which it depends on: TrueNAS refuses to delete a
+# running VM's device, and truenas_vm_power's delete leaves the VM running. The provider does it
+# through TrueNAS's API, reading TRUENAS_ENDPOINT and TRUENAS_API_KEY as truenas/truenas does (with insecure,
+# export TRUENAS_INSECURE_SKIP_VERIFY=1 too).
+resource "stowage_truenas_vm_stop" "vm" {
+  vm_id      = truenas_vm.vm.id
   depends_on = [truenas_vm_device.disk, truenas_vm_device.nic, truenas_vm_device.extra_nic, truenas_vm_device.seed]
   lifecycle {
     replace_triggered_by = [terraform_data.image_digest]
-  }
-
-  # The installer is kept in the provider's cache on the machine that applied, which keeps the
-  # last eight used: a destroy refreshes stowage_vm_seed first, which fetches it again at that path.
-  # Without that refresh (-refresh=false), or from another machine, it may not be there: refused,
-  # naming the fix, before TrueNAS is asked anything.
-  provisioner "local-exec" {
-    when    = destroy
-    command = <<-EOT
-      if [ ! -x "$CTL" ]; then
-        echo "The installer $CTL is not on this machine: run 'tofu apply -refresh-only' (stowage_vm_seed's refresh fetches it again into this machine's cache) — from another machine than the one that applied, 'tofu apply', which records this machine's path here — then destroy again." >&2
-        exit 1
-      fi
-      exec "$CTL" vm truenas stop
-    EOT
-    environment = {
-      CTL                          = self.input.ctl
-      VM_ID                        = self.input.vm_id
-      TRUENAS_INSECURE_SKIP_VERIFY = self.input.insecure
-    }
   }
 }
 
@@ -291,7 +270,7 @@ resource "truenas_vm_power" "vm" {
     nics  = jsonencode(concat([for k, d in truenas_vm_device.nic : d.attributes], [for k, d in truenas_vm_device.extra_nic : d.attributes]))
     seed  = truenas_vm_device.seed.attributes
   }
-  depends_on = [terraform_data.stop]
+  depends_on = [stowage_truenas_vm_stop.vm]
 }
 
 # The install: its first boot awaited under the seed's one-time key, the secret inputs given over

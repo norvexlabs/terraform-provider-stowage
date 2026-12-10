@@ -166,6 +166,9 @@ certificate never enter the tree; `keys/` holds the public key only.
 - Tests never touch the network, the host's Docker or a real ssh: a fake `Runner`, the plugin
   protocol driven in-process (`providerserver.NewProtocol6WithError`), shell scripts run under
   the local `sh` with fake programs in a temporary PATH. Filesystem state lives in `t.TempDir()`.
+  A hypervisor's fake API is served in memory (an `http.RoundTripper`) where the client takes
+  one; where it needs a connection of its own (a WebSocket, a client built from the environment),
+  by `httptest` on loopback in the test's own process, never another host.
 - Every validation, refusal and plan error has a case; a decision against a boundary is tested on
   both sides.
 - **Fast**: `go test ./...` stays around a second; a test that sets no environment and no package

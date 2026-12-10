@@ -39,7 +39,9 @@ What works: one resource type per shape — `stowage_docker_install`, `stowage_k
 `stowage_vm_install`: create, read, update (inputs, then the release: upgrade or rollback), import
 and delete, with an opt-in plan-time dry run on each (the VM's needs Stowage 0.38.0 on its OS) —,
 `stowage_vm_seed`, the first-boot material of a Kairos VM a hypervisor's or cloud's resource makes,
-`stowage_vm_power`, a vSphere VM's power (which `vmware/vsphere` cannot turn off), and a data
+`stowage_vm_power`, a vSphere VM's power (which `vmware/vsphere` cannot turn off),
+`stowage_truenas_vm_stop`, a TrueNAS VM stopped before its devices are deleted (which
+`truenas/truenas` cannot do), and a data
 source per shape. A complete root per platform makes the VM itself, with the platform's
 own provider ([the platform guides](docs/guides/platforms.md)). Each target is proven by its
 acceptance test against a real installer (`make acc-docker`, `acc-k8s`, `acc-vm`: [DEVELOPMENT.md](DEVELOPMENT.md));
@@ -60,7 +62,10 @@ what waits for a proof is in [TODO.md](TODO.md). Not in a registry yet: [install
   also needs `helm` ≥ 3.14 (the installer checks the version) and `kubectl` on `PATH`.
 - `stowage_vm_power` needs no installer: the provider powers the VM through vCenter's API, from
   this machine, reading the vCenter and its account from the `VSPHERE_*` variables as
-  `vmware/vsphere` does.
+  `vmware/vsphere` does. `stowage_truenas_vm_stop` needs none either: the provider stops the VM
+  through TrueNAS's API at the destroy, reading the host and its API key from `TRUENAS_ENDPOINT`
+  and `TRUENAS_API_KEY` as `truenas/truenas` does (the certificate's check from
+  `TRUENAS_CA_CERT` or `TRUENAS_INSECURE_SKIP_VERIFY`, this provider's own).
 - Reads installers made by **Stowage 0.35.0 or later** (machine interface format 1); the 0.40.0
   values (`pull_login`, `acme_ca_root`, the seed's `size` and `firewall`) from Stowage 0.40.0.
 
@@ -140,6 +145,7 @@ Generated from the schema, the templates and the examples (`make docs`) into [do
 | [`stowage_vm_install`](docs/resources/vm_install.md) | the install on a Kairos VM: its keys, `interfaces`, `platform`, SSH's sources (`ssh_allow`), its `power` |
 | [`stowage_vm_seed`](docs/resources/vm_seed.md) | a Kairos VM's first-boot material, generated once: `ctl_path`, `size`, `firewall`, `stowage_version` (the Stowage that built its OS), and `netboot` for bare metal booted from the network (`metal-ipxe`, `base_url`) |
 | [`stowage_vm_power`](docs/resources/vm_power.md) | a vSphere VM's power, on or off, updated in place by the provider through vCenter's API (`VSPHERE_*` variables; no installer, any release): `power`, `power_state` |
+| [`stowage_truenas_vm_stop`](docs/resources/truenas_vm_stop.md) | a TrueNAS VM stopped by the provider through TrueNAS's API when the resource is destroyed, before the VM's devices are deleted (`TRUENAS_*` variables; no installer, any release): `vm_id` |
 | [`stowage_kit`](docs/resources/kit.md) and the [ephemeral `stowage_kit`](docs/ephemeral-resources/kit.md) | a handoff kit issued by an install (`kit create --json`), kept in the provider's process and handed to `kit_wo` in the same apply: never in a file of the root, state or plan |
 | [`stowage_kit_take`](docs/resources/kit_take.md) | a kit taken by an install that exists (its re-run's `--kit`) |
 | [`stowage_kit_check`](docs/resources/kit_check.md) | the issuer's `kit check`, tried until it answers: `proven` |

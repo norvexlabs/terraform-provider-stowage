@@ -37,7 +37,8 @@
 #      under the VM's own key (vm_known_hosts_line), then no change planned;
 #   8. a destroy of the install refused by deletion_protection, the VM's install untouched;
 #   9. destroy with deletion_protection off: stowage_vm_install forgotten, the VM, its devices,
-#      zvol and staging dataset destroyed (the stop step first).
+#      zvol and staging dataset destroyed (stowage_truenas_vm_stop stopping the VM first, through
+#      TrueNAS's API, before any device goes).
 set -euo pipefail
 
 STOWAGE_REPO=${STOWAGE_REPO:-$HOME/stowage}
@@ -101,9 +102,12 @@ cp -a "$PROV/examples/guides/truenas-vm/." "$ROOT/"
 rm -rf "$ROOT/tests"
 # The provider built here, from a filesystem mirror of this run's own (dev_overrides would leave
 # tofu init querying the registry for it, which the root's other providers need init for).
-MIRRORDIR=$WORK/providers/registry.opentofu.org/norvexlabs/stowage/0.3.0/linux_amd64
+# Its version is the top CHANGELOG entry's, as the Makefile's VERSION: the one the guide's pin
+# names.
+PV=$(sed -n 's/^## \[\([^]]*\)\].*/\1/p' "$PROV/CHANGELOG.md" | head -n1)
+MIRRORDIR=$WORK/providers/registry.opentofu.org/norvexlabs/stowage/$PV/linux_amd64
 mkdir -p "$MIRRORDIR"
-cp "$PROV/bin/terraform-provider-stowage" "$MIRRORDIR/terraform-provider-stowage_v0.3.0"
+cp "$PROV/bin/terraform-provider-stowage" "$MIRRORDIR/terraform-provider-stowage_v$PV"
 cat >"$WORK/tofurc" <<EOF
 provider_installation {
   filesystem_mirror {
@@ -314,5 +318,10 @@ TF_VAR_release_version=1.0.0 TF_VAR_deletion_protection=false tf apply -input=fa
 TF_VAR_release_version=1.0.0 TF_VAR_deletion_protection=false tf destroy -input=false -auto-approve >"$WORK/destroy.log" 2>&1 || { tail -60 "$WORK/destroy.log"; fail "tofu destroy"; }
 # shellcheck disable=SC2034 # read by the cleanup above
 destroyed=1
+# stowage_truenas_vm_stop stopped the VM before any of its devices went (TrueNAS refuses to delete a
+# running VM's device).
+stop_line=$(grep -n 'stowage_truenas_vm_stop.vm: Destruction complete' "$WORK/destroy.log" | head -1 | cut -d: -f1 || true)
+dev_line=$(grep -n 'truenas_vm_device\.[^:]*: Destroying' "$WORK/destroy.log" | head -1 | cut -d: -f1 || true)
+[[ -n $stop_line && -n $dev_line && $stop_line -lt $dev_line ]] || { cat "$WORK/destroy.log"; fail "stowage_truenas_vm_stop was not destroyed before the VM's devices"; }
 
 echo PASS

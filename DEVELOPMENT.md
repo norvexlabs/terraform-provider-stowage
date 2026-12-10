@@ -178,6 +178,7 @@ echo "verified" || echo "NOT VERIFIED: the step that failed said why, above" >&2
 | `internal/installer` | the machine interface's documents, exit mapping, the targets' scripts |
 | `internal/testutil` | the tests' shared helpers |
 | `internal/target` | `Runner`: this machine, or the system `ssh` with a pinned host key |
+| `internal/truenas` | TrueNAS's JSON-RPC API over a WebSocket, as `stowage_truenas_vm_stop` uses it: a connection from the `TRUENAS_*` variables, a job followed to its end, a VM stopped; `truenastest`, a fake TrueNAS for the tests |
 | `internal/vsphere` | vCenter's REST API, as `stowage_vm_power` uses it: a session from the `VSPHERE_*` variables, a VM's power read, on and off (its guest's shutdown, then forced); `vspheretest`, a fake vCenter for the tests |
 | `examples/` | provider and resource examples (read by tfplugindocs); `examples/guides/` a complete root per platform, the Docker and Kubernetes roots (`make examples-test`) |
 | `.goreleaser.yml`, `terraform-registry-manifest.json` | the release's zips, checksums, signature and registry manifest |

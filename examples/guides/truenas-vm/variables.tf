@@ -36,7 +36,7 @@ variable "ssh_key_file" {
 }
 
 variable "insecure" {
-  description = "Accept the TrueNAS host's self-signed certificate (the provider's, and TRUENAS_INSECURE_SKIP_VERIFY for the Stowage steps)."
+  description = "Accept the TrueNAS host's self-signed certificate (truenas/truenas's, and TRUENAS_INSECURE_SKIP_VERIFY for the Stowage steps; stowage_truenas_vm_stop reads TRUENAS_INSECURE_SKIP_VERIFY from the environment: export it too)."
   type        = bool
   default     = false
 }

@@ -15,6 +15,19 @@ follow [SemVer](https://semver.org/).
   `shutdown_timeout`, `force_off`, the timeouts or `ctl_path` records it and leaves the VM alone.
   An operation its timeout ends says so.
 
+### Added
+
+- `stowage_truenas_vm_stop`: stops a TrueNAS VM when it is destroyed, before its devices are
+  deleted (TrueNAS refuses to delete a running VM's device, and `truenas/truenas` leaves it
+  running), through TrueNAS's API with `TRUENAS_ENDPOINT` and `TRUENAS_API_KEY`, as `truenas/truenas`
+  reads them (and `TRUENAS_INSECURE_SKIP_VERIFY` or `TRUENAS_CA_CERT` for the certificate): no
+  installer runs at the destroy, so it does not depend on the release that made the VM. Its
+  create, refresh and update reach nothing. The `truenas-vm` guide uses it in place of its
+  destroy-time `vm truenas stop` step, and needs this release: in a root made from the previous
+  guide, the first plan destroys `terraform_data.stop` without running the step (OpenTofu runs no
+  provisioner of a block taken out of the configuration) and makes `stowage_truenas_vm_stop`, the
+  VM left running.
+
 ### Deprecated
 
 - `stowage_vm_power`'s `ctl_path`: ignored, with a warning while it is set; remove it. A state

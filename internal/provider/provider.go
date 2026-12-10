@@ -94,6 +94,8 @@ type Data struct {
 	PublicKeysKnown bool
 	// VSphere opens a session with the vCenter stowage_vm_power acts on.
 	VSphere VSphereLogin
+	// TrueNAS connects to the TrueNAS host stowage_truenas_vm_stop acts on.
+	TrueNAS TrueNASDial
 	// Kits are the kits stowage_kit issued in this process, which the ephemeral stowage_kit
 	// hands on. Nil in a Data no provider made.
 	Kits *kitStash
@@ -183,7 +185,7 @@ type stowageProvider struct {
 	tmp        string
 	cache      string
 	installers InstallerSource
-	vsphere    VSphereLogin
+	hv         hypervisors
 	// kits are the process's: the kits stowage_kit issued.
 	kits kitStash
 }
@@ -211,7 +213,7 @@ func NewWithRunner(version string, f RunnerFactory) func() provider.Provider {
 }
 
 func newWithPoll(version string, f RunnerFactory, poll time.Duration) func() provider.Provider {
-	return newIn(version, f, poll, "", defaultCache(), nil, nil)
+	return newIn(version, f, poll, "", defaultCache(), nil, hypervisors{})
 }
 
 // defaultCache is the provider's cache of installers: the user's cache directory's
@@ -225,15 +227,24 @@ func defaultCache() string {
 }
 
 // newIn is newWithPoll whose Kubernetes runs make their private directories in tmp, keeping the
-// installers in cache, read by src (nil: the registry's), logging in to vCenter with vs (nil: the
-// environment's, vsphereFromEnv).
-func newIn(version string, f RunnerFactory, poll time.Duration, tmp, cache string, src InstallerSource, vs VSphereLogin) func() provider.Provider {
-	if vs == nil {
-		vs = vsphereFromEnv
+// installers in cache, read by src (nil: the registry's), reaching the hypervisors through hv.
+func newIn(version string, f RunnerFactory, poll time.Duration, tmp, cache string, src InstallerSource, hv hypervisors) func() provider.Provider {
+	if hv.VSphere == nil {
+		hv.VSphere = vsphereFromEnv
+	}
+	if hv.TrueNAS == nil {
+		hv.TrueNAS = truenasFromEnv
 	}
 	return func() provider.Provider {
-		return &stowageProvider{version: version, newRunner: f, poll: poll, tmp: tmp, cache: cache, installers: src, vsphere: vs}
+		return &stowageProvider{version: version, newRunner: f, poll: poll, tmp: tmp, cache: cache, installers: src, hv: hv}
 	}
+}
+
+// hypervisors are how the provider reaches the hypervisors whose own providers leave a gap: each
+// nil is the environment's (vsphereFromEnv, truenasFromEnv).
+type hypervisors struct {
+	VSphere VSphereLogin
+	TrueNAS TrueNASDial
 }
 
 func (p *stowageProvider) Metadata(_ context.Context, _ provider.MetadataRequest, resp *provider.MetadataResponse) {
@@ -339,7 +350,8 @@ func (p *stowageProvider) Configure(ctx context.Context, req provider.ConfigureR
 		PublicKeys:      keys,
 		PublicKeysKnown: wholyKnown(m.PublicKeys),
 		Kits:            &p.kits,
-		VSphere:         p.vsphere,
+		VSphere:         p.hv.VSphere,
+		TrueNAS:         p.hv.TrueNAS,
 	}
 	resp.ResourceData = d
 	resp.DataSourceData = d
@@ -375,7 +387,7 @@ func publicKeys(ctx context.Context, l types.List, diags *diag.Diagnostics) map[
 
 func (p *stowageProvider) Resources(context.Context) []func() resource.Resource {
 	return []func() resource.Resource{newShapeResource("docker"), newShapeResource("kubernetes"), newShapeResource("vm"), newSeedResource,
-		newKitResource, newKitTakeResource, newKitCheckResource, newVMPowerResource}
+		newKitResource, newKitTakeResource, newKitCheckResource, newVMPowerResource, newTrueNASStopResource}
 }
 
 func (p *stowageProvider) EphemeralResources(context.Context) []func() ephemeral.EphemeralResource {

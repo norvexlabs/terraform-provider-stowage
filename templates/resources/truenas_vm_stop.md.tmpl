@@ -1,0 +1,66 @@
+---
+page_title: "{{.Name}} {{.Type}} - {{.ProviderName}}"
+subcategory: ""
+description: |-
+{{ .Description | plainmarkdown | trimspace | prefixlines "  " }}
+---
+
+# {{.Name}} ({{.Type}})
+
+{{ .Description | trimspace }}
+
+## Example Usage
+
+{{ tffile .ExampleFile }}
+
+{{ .SchemaMarkdown | trimspace }}
+
+## Details
+
+**Why a resource of its own.** TrueNAS refuses to delete a running VM's device, and
+`truenas/truenas` cannot stop a VM before it deletes the VM's devices (1.9.3, its latest release, as 1.9.1, which the `truenas-vm` guide pins): `truenas_vm_power`'s
+destroy leaves the VM running, and its stop action is not one OpenTofu runs. A root that destroys a
+TrueNAS VM needs a step, run before the devices go, that stops it. The provider does it itself,
+through TrueNAS's API: a hypervisor operation, which needs the hypervisor alone — no installer, no
+release, no registry and no SSH to the guest. Any VM is stopped the same way, whatever release
+seeded it. The resource goes once `truenas/truenas` stops a VM before deleting its devices.
+
+**The order.** Make the resource depend on each of the VM's devices (`depends_on`): OpenTofu
+destroys a resource before the ones it depends on, so the destroy stops the VM first. Make
+`truenas_vm_power` depend on it, so the VM starts once it is made. A change of `vm_id` (a VM made
+again) replaces it: the VM it named is stopped first. A root that replaces the devices with
+something else (a new disk image) gives the resource the same `replace_triggered_by`, so the VM is
+stopped before the old devices go, as the `truenas-vm` guide does.
+
+**The TrueNAS host.** The provider reads `TRUENAS_ENDPOINT` and `TRUENAS_API_KEY`, as
+`truenas/truenas` reads them, and its own `TRUENAS_URL`, `TRUENAS_CA_CERT` and
+`TRUENAS_INSECURE_SKIP_VERIFY` (as Stowage's `vm truenas` steps do; `truenas/truenas`'s `insecure`
+argument is not read), at the destroy alone: `TRUENAS_ENDPOINT` (`wss://<host>[:<port>]/api/current`; the legacy `/websocket` path is
+read as `/api/current`) or `TRUENAS_URL` (`https://<host>[:<port>]`), or both naming the same host
+and port, and `TRUENAS_API_KEY`. The host's certificate is checked against the system's CAs, the CA
+in the PEM file `TRUENAS_CA_CERT` alone, or not at all (`TRUENAS_INSECURE_SKIP_VERIFY` = `1`, `true`
+or `yes`; with `TRUENAS_CA_CERT` too, refused): a root that gives `truenas/truenas` its `insecure`
+argument exports `TRUENAS_INSECURE_SKIP_VERIFY` too. Only `wss` and `https` are taken: TrueNAS
+revokes an API key used over plain HTTP. No setting is an attribute, and none is in state: each
+run reads the variables, so a fix to them counts at the next run, whether the stop runs in a
+destroy or in an apply that replaces it. A variable missing or malformed, or a connection refused,
+fails the run, naming the variables, and the resource is kept: set them, then run the apply or
+destroy again.
+
+**Create**, a **refresh** and an **update** (a change of `timeouts`) reach nothing: a plan needs no TrueNAS variable for it.
+
+**Destroy** reads the VM's state (`vm.query`) and stops it unless it is `STOPPED` or gone, which it
+leaves as it is: a `RUNNING` VM by `vm.stop` with `force_after_timeout` (a clean shutdown, forced
+once the VM's own `shutdown_timeout` on TrueNAS runs out), any other state (`SUSPENDED`, …) by
+`vm.poweroff`. It then reads the state again: `STOPPED` or gone is done, whether the call failed or
+not (a VM that stopped or went meanwhile fails the call, and is no failure); any other state fails
+the destroy, naming it, the call and its error, and keeps the resource, so the VM's devices are not
+deleted: stop the VM on TrueNAS, then run the apply or destroy again. `timeouts.delete` (`10m` when
+left out, past zero, refused at validation otherwise: **timeouts.delete is not past zero**) bounds
+it all; give it more than the VM's `shutdown_timeout` on TrueNAS (the run reads the value the state
+records: a new one counts once an apply has recorded it). A run it cuts off fails, naming it: run
+the apply or destroy again (a VM that stopped meanwhile is left as it is), or stop the VM on
+TrueNAS first.
+
+**The API key** needs the right to read the VM and its jobs and to stop it (`vm.query`,
+`core.get_jobs`, `vm.stop`, `vm.poweroff`).

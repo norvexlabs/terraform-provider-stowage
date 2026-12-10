@@ -41,9 +41,9 @@ func powerHarness(t *testing.T) (*harness, *typed, *vspheretest.VCenter) {
 	vc := &vspheretest.VCenter{User: "op@vsphere.local", Pass: "pw", VMs: map[string]*vspheretest.VM{
 		powerVM: {Name: "notes", UUID: strings.ToLower(powerUUID), Power: "POWERED_OFF", Tools: true, Shutdown: true}}}
 	base := &url.URL{Scheme: "https", Host: "vcenter.test"}
-	h := newHarnessWith(t, nil, nil, func(ctx context.Context) (*vsphere.Client, error) {
+	h := newHarnessWith(t, nil, nil, hypervisors{VSphere: func(ctx context.Context) (*vsphere.Client, error) {
 		return vsphere.Login(ctx, base, "op@vsphere.local", "pw", &http.Client{Transport: inMemory{vc}})
-	})
+	}})
 	return h, typedOf(h, "stowage_vm_power"), vc
 }
 
@@ -255,9 +255,9 @@ func TestVMPowerTimeout(t *testing.T) {
 	vc := &vspheretest.VCenter{User: "u", Pass: "p", VMs: map[string]*vspheretest.VM{powerVM: {Name: "notes", UUID: powerUUID, Power: "POWERED_OFF"}}}
 	var stall atomic.Value
 	stall.Store("")
-	h := newHarnessWith(t, nil, nil, func(ctx context.Context) (*vsphere.Client, error) {
+	h := newHarnessWith(t, nil, nil, hypervisors{VSphere: func(ctx context.Context) (*vsphere.Client, error) {
 		return vsphere.Login(ctx, &url.URL{Scheme: "https", Host: "vcenter.test"}, "u", "p", &http.Client{Transport: stalling{inMemory{vc}, &stall}})
-	})
+	}})
 	k := typedOf(h, "stowage_vm_power")
 	tt := k.typ.AttributeTypes["timeouts"].(tftypes.Object)
 	cfg := k.powerConfig("on", map[string]tftypes.Value{"timeouts": fill(tt, map[string]tftypes.Value{"create": str("50ms"), "read": str("50ms")})})

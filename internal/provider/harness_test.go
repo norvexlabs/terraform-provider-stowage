@@ -458,11 +458,12 @@ func newHarness(t *testing.T, providerConfig map[string]tftypes.Value) *harness 
 // newHarnessRunning is newHarness whose runs are made by run (nil: the fake's).
 func newHarnessRunning(t *testing.T, providerConfig map[string]tftypes.Value, run RunnerFactory) *harness {
 	t.Helper()
-	return newHarnessWith(t, providerConfig, run, nil)
+	return newHarnessWith(t, providerConfig, run, hypervisors{})
 }
 
-// newHarnessWith is newHarnessRunning logging in to vCenter with vs (nil: the environment's).
-func newHarnessWith(t *testing.T, providerConfig map[string]tftypes.Value, run RunnerFactory, vs VSphereLogin) *harness {
+// newHarnessWith is newHarnessRunning reaching the hypervisors through hv (a nil field: the
+// environment's).
+func newHarnessWith(t *testing.T, providerConfig map[string]tftypes.Value, run RunnerFactory, hv hypervisors) *harness {
 	t.Helper()
 	f := newFake()
 	if run == nil {
@@ -477,7 +478,7 @@ func newHarnessWith(t *testing.T, providerConfig map[string]tftypes.Value, run R
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { noneLeft(t, tmp); noneLeft(t, runs) })
-	srv, err := providerserver.NewProtocol6WithError(newIn("test", run, time.Millisecond, tmp, cache, f, vs)())()
+	srv, err := providerserver.NewProtocol6WithError(newIn("test", run, time.Millisecond, tmp, cache, f, hv)())()
 	if err != nil {
 		t.Fatal(err)
 	}

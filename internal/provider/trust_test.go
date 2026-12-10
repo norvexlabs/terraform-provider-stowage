@@ -47,7 +47,7 @@ func strList(vs ...string) tftypes.Value {
 func configureDiags(t *testing.T, config map[string]tftypes.Value) []*tfprotov6.Diagnostic {
 	t.Helper()
 	f := newFake()
-	srv, err := providerserver.NewProtocol6WithError(newIn("test", f.factory, time.Millisecond, t.TempDir(), t.TempDir(), f, nil)())()
+	srv, err := providerserver.NewProtocol6WithError(newIn("test", f.factory, time.Millisecond, t.TempDir(), t.TempDir(), f, hypervisors{})())()
 	if err != nil {
 		t.Fatal(err)
 	}
