@@ -18,8 +18,8 @@ import (
 	"github.com/norvexlabs/terraform-provider-stowage/internal/fetch"
 )
 
-const seedJSON = `{"format":1,"platform":"truenas","user_data":"#cloud-config\nssh_keys: …\n","known_hosts_line":"vm-seed-host-key ssh-ed25519 ` + edKey + `",
-"fingerprint":"SHA256:abc","host_key_private":"-----BEGIN OPENSSH PRIVATE KEY-----\nx\n","disk":{"truenas":{"format":"qcow2","image":"registry.example.com/notes/notes-disk@` + digest + `","os_gib":23,"disk_gib":43},
+const seedJSON = `{"format":2,"platform":"truenas","user_data":"#cloud-config\nssh_keys: …\n","host_keys":[{"type":"ecdsa-sha2-nistp384","public_key":"ecdsa-sha2-nistp384 ` + seedKey + `","known_hosts_line":"vm-seed-host-key ecdsa-sha2-nistp384 ` + seedKey + `",
+"fingerprint":"SHA256:abc"}],"host_key_private":"-----BEGIN OPENSSH PRIVATE KEY-----\nx\n","disk":{"truenas":{"format":"qcow2","image":"registry.example.com/notes/notes-disk@` + digest + `","os_gib":23,"disk_gib":43},
 "aws":{"format":"raw","image":"registry.example.com/notes/notes-disk@` + digest + `","os_gib":23,"image_gib":23,"disk_gib":43,"cloud_image":"notes-0123456789ab"}},"waiting":["API_KEY"],
 "meta_data":"instance-id: app\nlocal-hostname: app\n","app_gib":20,"disk_file":{"path":"/disks/notes.qcow2","format":"qcow2","sha256":"ab12","disk_gib":43},"await_secrets":true}`
 
@@ -129,7 +129,7 @@ func TestSeedCreate(t *testing.T) {
 	}
 	st := s.attrs(a.NewState)
 	if asString(t, st["id"]) != "SHA256:abc" || asString(t, st["short_name"]) != "notes" || asString(t, st["version"]) != "1.2.0" ||
-		asString(t, st["known_hosts_line"]) != "vm-seed-host-key ssh-ed25519 "+edKey || !strings.HasPrefix(asString(t, st["host_key_private"]), "-----BEGIN") {
+		asString(t, st["known_hosts_line"]) != seedLine || !strings.HasPrefix(asString(t, st["host_key_private"]), "-----BEGIN") {
 		t.Errorf("state %v", st)
 	}
 	var disk map[string]tftypes.Value

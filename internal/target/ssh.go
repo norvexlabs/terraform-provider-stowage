@@ -3,6 +3,7 @@ package target
 import (
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -55,8 +56,8 @@ var keyTypes = map[string]bool{
 
 // ParseKnownHostsLine reads one known_hosts line: `host keytype key [comment]` or `keytype key
 // [comment]`. The host field, hashed or a pattern, is dropped (HostKeyAlias replaces it); a
-// marker (@cert-authority, @revoked), an unknown key type, a key that is not base64 and more
-// than one line are refused.
+// marker (@cert-authority, @revoked), an unknown key type, a key that is not base64 or not of its
+// type, and more than one line are refused.
 func ParseKnownHostsLine(line string) (HostKey, error) {
 	line = strings.TrimSpace(line)
 	if line == "" {
@@ -81,6 +82,10 @@ func ParseKnownHostsLine(line string) (HostKey, error) {
 	raw, err := base64.StdEncoding.DecodeString(f[1])
 	if err != nil || len(raw) < 4 {
 		return HostKey{}, fmt.Errorf("known_hosts line: the %s key is not base64", f[0])
+	}
+	// The blob names its own type first: a key of another type under this one is refused.
+	if n := binary.BigEndian.Uint32(raw); uint64(n) > uint64(len(raw)-4) || string(raw[4:4+n]) != f[0] {
+		return HostKey{}, fmt.Errorf("known_hosts line: the key is not a %s key", f[0])
 	}
 	return HostKey{Type: f[0], Key: f[1]}, nil
 }

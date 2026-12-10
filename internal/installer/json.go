@@ -2,20 +2,32 @@ package installer
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"strings"
+
+	"github.com/norvexlabs/terraform-provider-stowage/internal/target"
 )
 
 // ValidShortName says whether s can be the <short> of a kept <short>-stow: one path element, as
 // a project's name.
 func ValidShortName(s string) bool { return projectName.MatchString(s) }
 
-// Format is the machine interface's version this provider reads.
-const Format = 1
+// Format is the machine interface's version this provider reads; it reads OldFormat too, whose
+// documents are Format's but for the host keys (`vm seed --json`, `host-key --json`), so a VM whose
+// installer is older still runs every verb its upgrade needs.
+const (
+	Format    = 2
+	OldFormat = 1
+)
+
+// HostKeysMinStowage is the first Stowage release whose installers speak Format: host keys as the
+// typed list host_keys.
+const HostKeysMinStowage = "0.64.0"
 
 // MinStowage is the first Stowage release whose installers speak Format.
 const MinStowage = "0.35.0"
@@ -33,8 +45,10 @@ func (e *FormatError) Error() string {
 		return fmt.Sprintf("%s: the output has no format: the installer predates the machine interface; use an installer made by Stowage %s or later", e.Doc, MinStowage)
 	case e.Format > Format:
 		return fmt.Sprintf("%s: format %d is newer than this provider reads (format %d): upgrade terraform-provider-stowage to a release that reads format %d", e.Doc, e.Format, Format, e.Format)
+	case e.Format == OldFormat:
+		return fmt.Sprintf("%s: format %d gives no host_keys: its installer was made before Stowage %s; use a release built by Stowage %s or later", e.Doc, e.Format, HostKeysMinStowage, HostKeysMinStowage)
 	default:
-		return fmt.Sprintf("%s: format %d is unknown: this provider reads format %d, from installers made by Stowage %s or later", e.Doc, e.Format, Format, MinStowage)
+		return fmt.Sprintf("%s: format %d is unknown: this provider reads formats %d and %d, from installers made by Stowage %s or later", e.Doc, e.Format, OldFormat, Format, MinStowage)
 	}
 }
 
@@ -42,10 +56,58 @@ func checkFormat(doc string, f *int) error {
 	if f == nil {
 		return &FormatError{Doc: doc, Missing: true}
 	}
+	if *f != Format && *f != OldFormat {
+		return &FormatError{Doc: doc, Format: *f}
+	}
+	return nil
+}
+
+// checkHostKeysFormat is checkFormat for a document that carries host keys: Format alone.
+func checkHostKeysFormat(doc string, f *int) error {
+	if err := checkFormat(doc, f); err != nil {
+		return err
+	}
 	if *f != Format {
 		return &FormatError{Doc: doc, Format: *f}
 	}
 	return nil
+}
+
+// HostKeyTypes is the order of preference of the VM's SSH host key types the provider pins: the
+// first a document's host_keys holds is taken, and a document holding none of them is refused.
+var HostKeyTypes = []string{"ecdsa-sha2-nistp384"}
+
+// HostKeyEntry is one entry of a document's host_keys: a key the VM serves.
+type HostKeyEntry struct {
+	Type           string `json:"type"`
+	PublicKey      string `json:"public_key"`
+	KnownHostsLine string `json:"known_hosts_line"`
+	Fingerprint    string `json:"fingerprint"`
+}
+
+// pickHostKey is the entry of keys of HostKeyTypes' first type keys holds, its public key checked
+// as one of that type (`TYPE <base64>`); an error names what is missing.
+func pickHostKey(doc string, keys []HostKeyEntry) (HostKeyEntry, error) {
+	for _, t := range HostKeyTypes {
+		for _, k := range keys {
+			if k.Type != t {
+				continue
+			}
+			f := strings.Fields(k.PublicKey)
+			if len(f) != 2 || f[0] != t {
+				return HostKeyEntry{}, fmt.Errorf("%s: host_keys: public_key %q is not a %s key (`%s <base64>`)", doc, k.PublicKey, t, t)
+			}
+			if _, err := target.ParseKnownHostsLine(k.PublicKey); err != nil {
+				return HostKeyEntry{}, fmt.Errorf("%s: host_keys: public_key: %w", doc, err)
+			}
+			return k, nil
+		}
+	}
+	types := make([]string, 0, len(keys))
+	for _, k := range keys {
+		types = append(types, k.Type)
+	}
+	return HostKeyEntry{}, fmt.Errorf("%s: host_keys holds no %s key (it holds %s): the provider pins the VM by that type alone", doc, strings.Join(HostKeyTypes, " or "), cmp.Or(strings.Join(types, ", "), "none"))
 }
 
 // Release is a release of the project: its version at a package revision, and on Docker and

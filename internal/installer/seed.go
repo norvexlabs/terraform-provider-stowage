@@ -18,10 +18,12 @@ type Seed struct {
 	// UserData is the cloud-config for Platform: no secret input, but the one-time host key's
 	// private key.
 	UserData string `json:"user_data"`
-	// KnownHostsLine is the one-time host key as a known_hosts line; Fingerprint its SHA256.
-	KnownHostsLine string `json:"known_hosts_line"`
-	Fingerprint    string `json:"fingerprint"`
-	HostKeyPrivate string `json:"host_key_private"`
+	// HostKeys is the one-time host key, as typed entries; KnownHostsLine and Fingerprint are the
+	// entry ParseSeed picks (HostKeyTypes'), its known_hosts line and SHA256.
+	HostKeys       []HostKeyEntry `json:"host_keys"`
+	KnownHostsLine string         `json:"-"`
+	Fingerprint    string         `json:"-"`
+	HostKeyPrivate string         `json:"host_key_private"`
 	// Disk is, per platform the registry holds a disk for, the disk that platform boots.
 	Disk map[string]SeedDisk `json:"disk"`
 	// Waiting are the required secret inputs nothing gives, which the first install waits for.
@@ -173,9 +175,14 @@ func ParseSeed(b []byte) (*Seed, error) {
 	if err := decodeOne(doc, b, &s); err != nil {
 		return nil, err
 	}
-	if err := checkFormat(doc, s.Format); err != nil {
+	if err := checkHostKeysFormat(doc, s.Format); err != nil {
 		return nil, err
 	}
+	k, err := pickHostKey(doc, s.HostKeys)
+	if err != nil {
+		return nil, err
+	}
+	s.KnownHostsLine, s.Fingerprint = k.KnownHostsLine, k.Fingerprint
 	switch {
 	case s.Platform == "":
 		return nil, fmt.Errorf("%s: no platform", doc)
@@ -186,8 +193,10 @@ func ParseSeed(b []byte) (*Seed, error) {
 	case s.Fingerprint == "":
 		return nil, fmt.Errorf("%s: no fingerprint", doc)
 	}
-	if _, err := target.ParseKnownHostsLine(s.KnownHostsLine); err != nil {
+	if hk, err := target.ParseKnownHostsLine(s.KnownHostsLine); err != nil {
 		return nil, fmt.Errorf("%s: %w", doc, err)
+	} else if hk.Type+" "+hk.Key != k.PublicKey {
+		return nil, fmt.Errorf("%s: host_keys: known_hosts_line %q is not public_key %q's line", doc, s.KnownHostsLine, k.PublicKey)
 	}
 	for p, d := range s.Disk {
 		if d.Format == "" || d.Image == "" {

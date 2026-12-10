@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -15,6 +16,9 @@ import (
 
 const edKey = "AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 
+// p384Key is a P-384 public key's blob.
+const p384Key = "AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBG3xaXwOpQ+o1kDQuuKes09XJM8grtMyxpq4u9WYzLHhQLBbieIyEfXi9ViTbqcSie7VEXdlpr6TJYGHj2MtZPqMHJLUmXeD7cCcuFLJXKrXc+AjS5QG/fM7zDeXqyHHpw=="
+
 // vmRecorder is a Runner answering every run with one reply, recording the last call.
 type vmRecorder struct {
 	argv   []string
@@ -22,6 +26,21 @@ type vmRecorder struct {
 	stdout string
 	stderr string
 	exit   int
+}
+
+// seqRunner answers each run with the next of replies, recording each argv.
+type seqRunner struct {
+	replies []oneReply
+	argvs   [][]string
+}
+
+func (r *seqRunner) Run(_ context.Context, argv []string, _ []byte) ([]byte, []byte, int, error) {
+	r.argvs = append(r.argvs, argv)
+	o := r.replies[0]
+	if len(r.replies) > 1 {
+		r.replies = r.replies[1:]
+	}
+	return []byte(o.stdout), []byte(o.stderr), o.exit, nil
 }
 
 func (r *vmRecorder) Run(_ context.Context, argv []string, stdin []byte) ([]byte, []byte, int, error) {
@@ -142,13 +161,32 @@ func TestVMVerbs(t *testing.T) {
 	if _, err := (VM{Runner: r, Short: "../x"}).Status(ctx); err == nil || !strings.Contains(err.Error(), "short_name") {
 		t.Errorf("a bad short name: %v", err)
 	}
-	r.stdout, r.exit = "ssh-ed25519 "+edKey+" root@vm\n", 0
-	if k, err := v.HostKey(ctx); err != nil || k != "ssh-ed25519 "+edKey {
-		t.Errorf("host key: %q %v", k, err)
+	r.stdout, r.exit = "ecdsa-sha2-nistp384 "+p384Key+" root@vm\n", 0
+	if k, err := v.HostKey(ctx, true); err != nil || k != "ecdsa-sha2-nistp384 "+p384Key || !slices.Equal(r.argv, []string{"cat", "/etc/ssh/ssh_host_ecdsa384_key.pub"}) {
+		t.Errorf("host key: %q %v %q", k, err, r.argv)
 	}
-	r.stdout = "ssh-rsa AAAA\n"
-	if _, err := v.HostKey(ctx); err == nil {
-		t.Error("an rsa key is taken for the ed25519 one")
+	// Its ed25519 key: asked for, or the P-384 file not there (cat failing on the VM: an OS built
+	// before Stowage 0.56.0); read from its own file, a key of its type alone. ssh failing (255),
+	// or a P-384 file holding another key, is no fallback.
+	r.stdout = "ssh-ed25519 " + edKey + "\n"
+	if k, err := v.HostKey(ctx, false); err != nil || k != "ssh-ed25519 "+edKey || !slices.Equal(r.argv, []string{"cat", "/etc/ssh/ssh_host_ed25519_key.pub"}) {
+		t.Errorf("ed25519: %q %v %q", k, err, r.argv)
+	}
+	seq := &seqRunner{replies: []oneReply{{exit: 1, stderr: "cat: no such file"}, {stdout: "ssh-ed25519 " + edKey + "\n"}}}
+	if k, err := (VM{Runner: seq, Short: "notes"}).HostKey(ctx, true); err != nil || k != "ssh-ed25519 "+edKey || len(seq.argvs) != 2 {
+		t.Errorf("no P-384 file: %q %v %q", k, err, seq.argvs)
+	}
+	for _, first := range []oneReply{{exit: 255, stderr: "ssh: connect"}, {stdout: "ssh-ed25519 " + edKey + "\n"}} {
+		seq := &seqRunner{replies: []oneReply{first, {stdout: "ssh-ed25519 " + edKey + "\n"}}}
+		if _, err := (VM{Runner: seq, Short: "notes"}).HostKey(ctx, true); err == nil || len(seq.argvs) != 1 {
+			t.Errorf("%+v: a fallback: %v %q", first, err, seq.argvs)
+		}
+	}
+	for _, other := range []string{"ecdsa-sha2-nistp384 " + edKey + "\n", "ssh-rsa AAAA\n", ""} {
+		r.stdout = other
+		if _, err := v.HostKey(ctx, true); err == nil {
+			t.Errorf("%q is taken for a host key", other)
+		}
 	}
 }
 
@@ -192,8 +230,8 @@ func TestVMInstallKeepsSecretsOffTheCommandLine(t *testing.T) {
 
 func TestParseSeed(t *testing.T) {
 	t.Parallel()
-	good := `{"format":1,"platform":"truenas","user_data":"#cloud-config\n","known_hosts_line":"vm-seed-host-key ssh-ed25519 ` + edKey + `",
-"fingerprint":"SHA256:x","host_key_private":"-----BEGIN OPENSSH PRIVATE KEY-----\n","disk":{"truenas":{"format":"qcow2","image":"r/notes-disk@sha256:1","os_gib":23,"disk_gib":43},"aws":{"format":"raw","image":"r/notes-disk@sha256:2","os_gib":23,"disk_gib":43,"cloud_image":"notes-0123456789ab"}},
+	good := `{"format":2,"platform":"truenas","user_data":"#cloud-config\n","host_keys":[{"type":"ecdsa-sha2-nistp384","public_key":"ecdsa-sha2-nistp384 ` + p384Key + `","known_hosts_line":"vm-seed-host-key ecdsa-sha2-nistp384 ` + p384Key + `",
+"fingerprint":"SHA256:x"}],"host_key_private":"-----BEGIN OPENSSH PRIVATE KEY-----\n","disk":{"truenas":{"format":"qcow2","image":"r/notes-disk@sha256:1","os_gib":23,"disk_gib":43},"aws":{"format":"raw","image":"r/notes-disk@sha256:2","os_gib":23,"disk_gib":43,"cloud_image":"notes-0123456789ab"}},
 "waiting":["B","A"],"meta_data":"instance-id: app\n","app_gib":20,"disk_file":{"path":"/d/notes.qcow2","format":"qcow2","sha256":"ab","disk_gib":43},"await_secrets":true}`
 	s, err := ParseSeed([]byte(good))
 	if err != nil {
@@ -204,12 +242,18 @@ func TestParseSeed(t *testing.T) {
 		t.Errorf("parsed %+v", s)
 	}
 	for name, c := range map[string]struct{ old, new, want string }{
-		"no user data":         {`"user_data":"#cloud-config\n"`, `"user_data":""`, "no user_data"},
-		"no private key":       {`"host_key_private":"-----BEGIN OPENSSH PRIVATE KEY-----\n"`, `"host_key_private":""`, "no host_key_private"},
-		"a marker line":        {`"known_hosts_line":"vm-seed-host-key`, `"known_hosts_line":"@revoked vm-seed-host-key`, "marker"},
-		"disk no image":        {`"image":"r/notes-disk@sha256:1"`, `"image":""`, "no format or image"},
-		"a relative disk file": {`"path":"/d/notes.qcow2"`, `"path":"d/notes.qcow2"`, "disk_file has no absolute path"},
-		"format 2":             {`"format":1`, `"format":2`, "newer"},
+		"no user data":          {`"user_data":"#cloud-config\n"`, `"user_data":""`, "no user_data"},
+		"no private key":        {`"host_key_private":"-----BEGIN OPENSSH PRIVATE KEY-----\n"`, `"host_key_private":""`, "no host_key_private"},
+		"a marker line":         {`"known_hosts_line":"vm-seed-host-key`, `"known_hosts_line":"@revoked vm-seed-host-key`, "marker"},
+		"disk no image":         {`"image":"r/notes-disk@sha256:1"`, `"image":""`, "no format or image"},
+		"a relative disk file":  {`"path":"/d/notes.qcow2"`, `"path":"d/notes.qcow2"`, "disk_file has no absolute path"},
+		"format 3":              {`"format":2`, `"format":3`, "newer"},
+		"format 1":              {`"format":2`, `"format":1`, "made before Stowage 0.64.0"},
+		"no P-384 key":          {`"type":"ecdsa-sha2-nistp384"`, `"type":"ssh-ed25519"`, "host_keys holds no ecdsa-sha2-nistp384 key (it holds ssh-ed25519)"},
+		"no host keys":          {`"host_keys":[{`, `"host_keys":[],"x":[{`, "host_keys holds no ecdsa-sha2-nistp384 key (it holds none)"},
+		"a key of another type": {`"public_key":"ecdsa-sha2-nistp384 `, `"public_key":"ssh-ed25519 `, "is not a ecdsa-sha2-nistp384 key"},
+		"a line of another key": {`"known_hosts_line":"vm-seed-host-key ecdsa-sha2-nistp384 ` + p384Key, `"known_hosts_line":"vm-seed-host-key ssh-ed25519 ` + edKey, "is not public_key"},
+		"no fingerprint":        {`"fingerprint":"SHA256:x"`, `"fingerprint":""`, "no fingerprint"},
 	} {
 		in := strings.Replace(good, c.old, c.new, 1)
 		if in == good {
@@ -239,8 +283,8 @@ func TestParseSeed(t *testing.T) {
 // A netbooted machine's seed: its netboot block, each of its refusals.
 func TestParseSeedNetboot(t *testing.T) {
 	t.Parallel()
-	good := `{"format":1,"platform":"metal-ipxe","user_data":"#cloud-config\n","known_hosts_line":"vm-seed-host-key ssh-ed25519 ` + edKey + `",
-"fingerprint":"SHA256:x","host_key_private":"-----BEGIN OPENSSH PRIVATE KEY-----\n","disk":{"metal-ipxe":{"format":"netboot","image":"r/notes-disk@sha256:1","os_gib":23,"disk_gib":43}},
+	good := `{"format":2,"platform":"metal-ipxe","user_data":"#cloud-config\n","host_keys":[{"type":"ecdsa-sha2-nistp384","public_key":"ecdsa-sha2-nistp384 ` + p384Key + `","known_hosts_line":"vm-seed-host-key ecdsa-sha2-nistp384 ` + p384Key + `",
+"fingerprint":"SHA256:x"}],"host_key_private":"-----BEGIN OPENSSH PRIVATE KEY-----\n","disk":{"metal-ipxe":{"format":"netboot","image":"r/notes-disk@sha256:1","os_gib":23,"disk_gib":43}},
 "app_gib":20,"netboot":{"base_url":"https://boot.example.org/notes","script_name":"notes-1.ipxe","boot_script":"#!ipxe\nboot\n",
 "config_url":"https://boot.example.org/notes/notes-1-user-data.yaml","user_data_name":"notes-1-user-data.yaml","kernel_name":"notes-1.0.0-1-kernel",
 "initrd_name":"notes-1.0.0-1-initrd","rootfs_name":"notes-1.0.0-1.squashfs","ca_name":"notes-1-ca.pem","ca_pem":"-----BEGIN CERTIFICATE-----\n",
@@ -381,46 +425,72 @@ func TestHasCtl(t *testing.T) {
 // another key type, or exit 3 without its object, is an error.
 func TestRetireHostKey(t *testing.T) {
 	t.Parallel()
-	r := &vmRecorder{stdout: `{"format":1,"public_key":"ssh-ed25519 ` + edKey + `","known_hosts_line":"notes ssh-ed25519 ` + edKey + `","retired":true,"fingerprint":"SHA256:x"}`}
-	v := VM{Runner: r, Short: "notes"}
-	key, err := v.RetireHostKey(context.Background())
-	if err != nil || key != "ssh-ed25519 "+edKey || !slices.Equal(r.argv, []string{"sudo", "-n", "notes-stow", "host-key", "--json"}) {
-		t.Fatalf("%q %v %q", key, err, r.argv)
+	p384, ed := "ecdsa-sha2-nistp384 "+p384Key, "ssh-ed25519 "+edKey
+	keys := func(retired bool, extra string, ks ...string) string {
+		var e []string
+		for _, k := range ks {
+			typ, _, _ := strings.Cut(k, " ")
+			e = append(e, fmt.Sprintf(`{"type":%q,"public_key":%q,"known_hosts_line":%q,"fingerprint":"SHA256:x"}`, typ, k, "notes "+k))
+		}
+		return fmt.Sprintf(`{"format":2,"host_keys":[%s],"retired":%t%s}`, strings.Join(e, ","), retired, extra)
 	}
-	r.exit, r.stdout = 3, `{"format":1,"refused":{"reason":"this is Kairos's recovery system or a live boot","fix":"run it again once the VM rebooted"}}`
+	// The P-384 key pinned, wherever the list puts it; every key the VM serves read.
+	r := &vmRecorder{stdout: keys(true, "", ed, p384)}
+	v := VM{Runner: r, Short: "notes"}
+	k, err := v.RetireHostKey(context.Background())
+	if err != nil || k.Own != p384 || !slices.Equal(k.All, []string{ed, p384}) || !k.Serves(ed) || k.Serves("ssh-ed25519 x") || !slices.Equal(r.argv, []string{"sudo", "-n", "notes-stow", "host-key", "--json"}) {
+		t.Fatalf("%+v %v %q", k, err, r.argv)
+	}
+	r.exit, r.stdout = 3, `{"format":2,"refused":{"reason":"this is Kairos's recovery system or a live boot","fix":"run it again once the VM rebooted"}}`
 	var refused *RefusedError
 	if _, err := v.RetireHostKey(context.Background()); !errors.As(err, &refused) || !strings.Contains(refused.Reason, "recovery") {
 		t.Fatalf("refused: %v", err)
 	}
 	// The reload not taken: the key, with the reason, exit 1.
-	r.exit, r.stdout, r.stderr = 1, `{"format":1,"public_key":"ssh-ed25519 `+edKey+`","retired":false,"reason":"sshd did not reload: it may serve the one-time key until it does"}`,
+	r.exit, r.stdout, r.stderr = 1, keys(false, `,"reason":"sshd did not reload: it may serve the one-time key until it does"`, p384),
 		"error: sshd did not reload; run `sudo systemctl reload ssh`, or reboot the VM"
 	var nr *NotRetiredError
-	if key, err := v.RetireHostKey(context.Background()); key != "ssh-ed25519 "+edKey || !errors.As(err, &nr) || !strings.Contains(err.Error(), "sudo systemctl reload ssh") || !strings.Contains(err.Error(), "may serve the one-time key") {
-		t.Fatalf("not retired: %q %v", key, err)
+	if k, err := v.RetireHostKey(context.Background()); k.Own != p384 || !errors.As(err, &nr) || !strings.Contains(err.Error(), "sudo systemctl reload ssh") || !strings.Contains(err.Error(), "may serve the one-time key") {
+		t.Fatalf("not retired: %+v %v", k, err)
 	}
 	// No reason: a default one.
-	r.stdout = `{"format":1,"public_key":"ssh-ed25519 ` + edKey + `","retired":false}`
+	r.stdout = keys(false, "", p384)
 	if _, err := v.RetireHostKey(context.Background()); !errors.As(err, &nr) || nr.Reason != "sshd did not reload" {
 		t.Fatalf("no reason: %v", err)
 	}
 	// A host name a line cannot hold: no line, the key all the same.
-	r.exit, r.stderr, r.stdout = 0, "", `{"format":1,"public_key":"ssh-ed25519 `+edKey+`","retired":true,"note":"no known_hosts line: the VM's host name cannot sit in one"}`
-	if key, err := v.RetireHostKey(context.Background()); err != nil || key != "ssh-ed25519 "+edKey {
-		t.Fatalf("no line: %q %v", key, err)
+	r.exit, r.stderr, r.stdout = 0, "", `{"format":2,"host_keys":[{"type":"ecdsa-sha2-nistp384","public_key":"`+p384+`","fingerprint":"SHA256:x"}],"retired":true,"note":"no known_hosts line: the VM's host name cannot sit in one"}`
+	if k, err := v.RetireHostKey(context.Background()); err != nil || k.Own != p384 {
+		t.Fatalf("no line: %+v %v", k, err)
+	}
+	// An installer made before Stowage 0.64.0 (format 1): its own fields, its P-384 key pinned; one
+	// whose OS serves no P-384 key (built before Stowage 0.56.0) gives its ed25519 key.
+	r.stdout = `{"format":1,"public_key":"` + ed + `","public_key_p384":"` + p384 + `","retired":true}`
+	if k, err := v.RetireHostKey(context.Background()); err != nil || k.Own != p384 || !slices.Equal(k.All, []string{p384, ed}) {
+		t.Fatalf("format 1: %+v %v", k, err)
+	}
+	r.stdout = `{"format":1,"public_key":"` + ed + `","retired":true}`
+	if k, err := v.RetireHostKey(context.Background()); err != nil || k.Own != ed || !slices.Equal(k.All, []string{ed}) {
+		t.Fatalf("format 1 without P-384: %+v %v", k, err)
+	}
+	r.stdout = `{"format":1,"public_key":"ssh-rsa ` + edKey + `","retired":true}`
+	if _, err := v.RetireHostKey(context.Background()); err == nil {
+		t.Fatal("format 1 with neither key taken")
 	}
 	for name, c := range map[string]vmRecorder{
-		"exit 3 without its object": {exit: 3},
-		"a failure":                 {exit: 1, stderr: "the mark on /oem not written"},
-		"an rsa key":                {stdout: `{"format":1,"public_key":"ssh-rsa ` + edKey + `","retired":true}`},
-		"no format":                 {stdout: `{"public_key":"ssh-ed25519 ` + edKey + `","retired":true}`},
-		"exit 0, not retired":       {stdout: `{"format":1,"public_key":"ssh-ed25519 ` + edKey + `","retired":false}`},
-		"exit 1, retired":           {exit: 1, stdout: `{"format":1,"public_key":"ssh-ed25519 ` + edKey + `","retired":true}`},
-		"exit 1, no retired":        {exit: 1, stdout: `{"format":1,"public_key":"ssh-ed25519 ` + edKey + `"}`},
-		"exit 1, not JSON":          {exit: 1, stdout: "sshd: oops"},
-		"a host in public_key":      {stdout: `{"format":1,"public_key":"notes ssh-ed25519 ` + edKey + `","retired":true}`},
-		"an empty public_key":       {stdout: `{"format":1,"public_key":"","retired":true}`},
-		"data after":                {stdout: `{"format":1,"public_key":"ssh-ed25519 ` + edKey + `","known_hosts_line":"notes ssh-ed25519 ` + edKey + `","retired":true} x`},
+		"exit 3 without its object":    {exit: 3},
+		"a failure":                    {exit: 1, stderr: "the mark on /oem not written"},
+		"no P-384 key":                 {stdout: keys(true, "", ed)},
+		"no key":                       {stdout: keys(true, "")},
+		"a P-384 entry of another key": {stdout: strings.Replace(keys(true, "", p384), `"public_key":"ecdsa-sha2-nistp384 `, `"public_key":"ssh-ed25519 `, 1)},
+		"a host in public_key":         {stdout: strings.Replace(keys(true, "", p384), `"public_key":"ecdsa`, `"public_key":"notes ecdsa`, 1)},
+		"a bad blob":                   {stdout: strings.Replace(keys(true, "", p384), p384Key+`","known`, `!!","known`, 1)},
+		"exit 0, not retired":          {stdout: keys(false, "", p384)},
+		"exit 1, retired":              {exit: 1, stdout: keys(true, "", p384)},
+		"exit 1, no retired":           {exit: 1, stdout: `{"format":2,"host_keys":[]}`},
+		"exit 1, not JSON":             {exit: 1, stdout: "sshd: oops"},
+		"no format":                    {stdout: `{"host_keys":[],"retired":true}`},
+		"data after":                   {stdout: keys(true, "", p384) + " x"},
 	} {
 		c := c
 		var failed *FailedError
@@ -472,10 +542,10 @@ func TestRetireHostKeyUnknownVerb(t *testing.T) {
 // An exit-1 object whose stderr happens to say "unknown command" is still read as the object.
 func TestRetireHostKeyObjectFirst(t *testing.T) {
 	t.Parallel()
-	r := &vmRecorder{exit: 1, stdout: `{"format":1,"public_key":"ssh-ed25519 ` + edKey + `","retired":false}`, stderr: "systemctl: unknown command reload"}
+	r := &vmRecorder{exit: 1, stdout: `{"format":2,"host_keys":[{"type":"ecdsa-sha2-nistp384","public_key":"ecdsa-sha2-nistp384 ` + p384Key + `","fingerprint":"SHA256:x"}],"retired":false}`, stderr: "systemctl: unknown command reload"}
 	var nr *NotRetiredError
-	if key, err := (VM{Runner: r, Short: "notes"}).RetireHostKey(context.Background()); key == "" || !errors.As(err, &nr) {
-		t.Fatalf("%q %v", key, err)
+	if k, err := (VM{Runner: r, Short: "notes"}).RetireHostKey(context.Background()); k.Own == "" || !errors.As(err, &nr) {
+		t.Fatalf("%+v %v", k, err)
 	}
 }
 

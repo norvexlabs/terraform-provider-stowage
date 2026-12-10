@@ -3,6 +3,27 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
+## [0.18.0]
+
+### Changed
+
+- The VM is pinned by its P-384 SSH host key. `stowage_vm_seed` reads the seed's one-time key from
+  the typed `host_keys` list of Stowage 0.64.0 and later (its `known_hosts_line` and `fingerprint`
+  are that P-384 key's): a release built by an earlier Stowage is refused, naming 0.64.0.
+  `stowage_vm_install` pins the VM's own P-384 key (`host_key_line`), and refuses a VM that lists
+  none. A state whose `host_key_line` is the VM's ed25519 key (pinned by an earlier provider) moves
+  to its P-384 key at the next apply with a change (a release change's after its reboot), the
+  VM's `host-key` listing the state's key beside it: the plan shows `host_key_line` known after
+  apply; nothing else is needed. A VM whose OS was built before Stowage 0.56.0 serves no P-384
+  key: its ed25519 key is pinned (or kept), a warning naming the upgrade, which moves it. A
+  rollback from a release built by Stowage 0.64.0 to one whose OS was built before 0.56.0 boots an
+  OS serving no P-384 key: the apply cannot follow its reboot (it waits out its timeout); give
+  `known_hosts_line` the VM's ed25519 line, then `tofu state rm` the resource and `tofu import` it
+  as `<host>/<short>-stow`.
+- A `known_hosts` line whose key is of another type than the one it names is refused.
+- Status and every other document of an installer built before Stowage 0.64.0 are still read, so
+  such a VM, or a Docker or Kubernetes install, is upgraded as before.
+
 ## [0.17.0] - 2026-12-10
 
 ### Changed

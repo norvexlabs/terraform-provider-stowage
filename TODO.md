@@ -28,24 +28,6 @@ finished item is deleted, not ticked.
 5. **A NIC added after the seed, proven on TrueNAS**: `extra_nics` → `truenas_vm_power` restart →
    `interfaces` (`network attach`, the reboot followed), needs a release naming a secondary role
    (`host.interfaces`); the acceptance project declares none.
-6. **The VM's host key pinned on P-384 by default (Stowage 0.64.0).**
-   - In Stowage 0.64.0 the seed's one-time host key is P-384 and `vm seed --json` gives it. The VM
-     serves `/etc/ssh/ssh_host_ecdsa384_key`, and `host-key --json` reports `public_key_p384`,
-     `known_hosts_line_p384` and `fingerprint_p384` (since Stowage 0.56.0). A VM that holds a P-256
-     host key stops serving it once its P-384 key exists, so every pin has to move first.
-   - Today `HostKey` and `RetireHostKey` (`internal/installer/vm.go:665-677`, `:770`) read the
-     ed25519 key alone. The `known_hosts` parser already takes `ecdsa-sha2-nistp384`
-     (`internal/target/ssh.go:50-52`).
-   - **Agility:** Stowage 0.64.0 reports `host_keys`, a list of `{type, public_key,
-     known_hosts_line, fingerprint}`, in place of the per-algorithm fields. The provider pins the
-     first type of one preference list (`ecdsa-sha2-nistp384` today) that the VM reports, so a new
-     key type is one list entry, not a new attribute.
-   - **How:** pin the P-384 entry by default whenever the VM reports it, the seed's pin
-     included, and nothing else: a VM that reports none (made before Stowage 0.56) is
-     refused, naming the upgrade that adds the key. This ships
-     in the provider release that follows Stowage 0.64.0; the module then raises its floors.
-   - **Test:** a new VM is pinned to P-384 and re-read after a reboot. A VM pinned to ed25519
-     moves to P-384 once it reports the key. A VM with no `public_key_p384` is refused, named.
 
 ## Should
 

@@ -556,7 +556,7 @@ func TestVMPendingAttachPlansTheKeysUnknown(t *testing.T) {
 			}
 			f.reset()
 			f.set("network", reply{})
-			f.set("hostkey", reply{stdout: "ssh-ed25519 " + ownKey + "\n"})
+			f.set("hostkey", reply{stdout: "ecdsa-sha2-nistp384 " + ownKey + "\n"})
 			f.set("reboot", reply{exit: 255, stderr: "Connection closed by remote host"})
 			f.set("status", reply{stdout: vmStatusJSON("1.1.0", "boot-2", "")})
 			f.then("status", reply{stdout: vmStatusJSON("1.1.0", "boot-1", "")}, reply{stdout: vmStatusJSON("1.1.0", "boot-1", "")})
@@ -613,7 +613,7 @@ func TestImportedVMAttachesOnlyNewNICs(t *testing.T) {
 				// The VM names the MAC with another address: attached again.
 				"wan": nicValue(h, "02:00:00:00:00:05", "static", "198.51.100.5/24"),
 			})
-			config := h.vmConfig("1.1.0", map[string]tftypes.Value{"vm": h.vmBlock("1.1.0", map[string]tftypes.Value{"interfaces": nics, "known_hosts_line": str(hostLine)})})
+			config := h.vmConfig("1.1.0", map[string]tftypes.Value{"vm": h.vmBlock("1.1.0", map[string]tftypes.Value{"interfaces": nics, "known_hosts_line": str(seedLine)})})
 			p := h.plan(state, config)
 			if got := diagText(p.Diagnostics); !strings.Contains(got, "The first apply reads the VM's NICs") {
 				t.Fatalf("plan: %q", got)
@@ -621,7 +621,7 @@ func TestImportedVMAttachesOnlyNewNICs(t *testing.T) {
 			f.set("network-read", c.read)
 			// plan_dry_run reads them at plan, and says what the apply attaches.
 			dry := h.vmConfig("1.1.0", map[string]tftypes.Value{"plan_dry_run": boolean(true),
-				"vm": h.vmBlock("1.1.0", map[string]tftypes.Value{"interfaces": nics, "known_hosts_line": str(hostLine)})})
+				"vm": h.vmBlock("1.1.0", map[string]tftypes.Value{"interfaces": nics, "known_hosts_line": str(seedLine)})})
 			got := diagText(h.plan(state, dry).Diagnostics)
 			switch {
 			case c.warn != "" && !strings.Contains(got, c.warn):
@@ -674,7 +674,7 @@ func TestImportedVMAttachesOnlyNewNICs(t *testing.T) {
 	// With a release change, refused at apply as at plan.
 	h, f := newVMHarness(t)
 	state := h.importState("vm:192.0.2.7/notes-stow").ImportedResources[0].State
-	config := h.vmConfig("1.2.0", map[string]tftypes.Value{"vm": h.vmBlock("1.2.0", map[string]tftypes.Value{"known_hosts_line": str(hostLine),
+	config := h.vmConfig("1.2.0", map[string]tftypes.Value{"vm": h.vmBlock("1.2.0", map[string]tftypes.Value{"known_hosts_line": str(seedLine),
 		"interfaces": nicsValue(h, map[string]tftypes.Value{"lan": nicValue(h, "02:00:00:00:00:03", "dhcp", "")})})})
 	a := h.apply(state, h.plan(state, config).PlannedState, config)
 	if got := errorsOf(a.Diagnostics); !strings.Contains(got, "interfaces change with version") || len(f.callsOf("network")) != 0 || len(f.callsOf("upgrade")) != 0 {
@@ -687,7 +687,7 @@ func TestImportedVMAttachesOnlyNewNICs(t *testing.T) {
 	f.set("network-read", reply{stdout: named.Replace(roles)})
 	// The update's timeout cuts the upgrade's reboot short: the upgrade ran, which is all this asks.
 	dry := h.vmConfig("1.2.0", map[string]tftypes.Value{"plan_dry_run": boolean(true), "timeouts": h.block("timeouts", map[string]tftypes.Value{"update": str("100ms")}),
-		"vm": h.vmBlock("1.2.0", map[string]tftypes.Value{"known_hosts_line": str(hostLine),
+		"vm": h.vmBlock("1.2.0", map[string]tftypes.Value{"known_hosts_line": str(seedLine),
 			"interfaces": nicsValue(h, map[string]tftypes.Value{"lan": nicValue(h, "02:00:00:00:00:03", "dhcp", "")})})})
 	p := h.plan(state, dry)
 	if got := diagText(p.Diagnostics); strings.Contains(got, "interfaces change with version") || !strings.Contains(got, "The VM names every interface given") {
@@ -866,7 +866,7 @@ func TestImportedVMAttachFailureKeepsTheTakenOver(t *testing.T) {
 		"edge": nicValue(h, "02:00:00:00:00:02", "static", "192.0.2.20/24"), // the VM names it: taken over
 		"lan":  nicValue(h, "02:00:00:00:00:03", "dhcp", ""),                // new: attached
 	})
-	config := h.vmConfig("1.1.0", map[string]tftypes.Value{"vm": h.vmBlock("1.1.0", map[string]tftypes.Value{"interfaces": nics, "known_hosts_line": str(hostLine)})})
+	config := h.vmConfig("1.1.0", map[string]tftypes.Value{"vm": h.vmBlock("1.1.0", map[string]tftypes.Value{"interfaces": nics, "known_hosts_line": str(seedLine)})})
 	f.set("network-read", reply{stdout: `{"live":{"addresses":[],"dns":[]},"source":"dhcp","override":null,"roles":[` +
 		`{"role":"edge","mac":"02:00:00:00:00:02","addresses":["192.0.2.20/24"],"override":null}]}`})
 	f.set("network", reply{exit: 1, stderr: "the NIC is not there"})
@@ -902,7 +902,7 @@ func TestImportedVMWaitsForSSH(t *testing.T) {
 	h, f := newVMHarness(t)
 	state := h.importState("vm:192.0.2.7/notes-stow").ImportedResources[0].State
 	nics := nicsValue(h, map[string]tftypes.Value{"edge": nicValue(h, "02:00:00:00:00:02", "static", "192.0.2.20/24")})
-	config := h.vmConfig("1.1.0", map[string]tftypes.Value{"vm": h.vmBlock("1.1.0", map[string]tftypes.Value{"interfaces": nics, "known_hosts_line": str(hostLine)})})
+	config := h.vmConfig("1.1.0", map[string]tftypes.Value{"vm": h.vmBlock("1.1.0", map[string]tftypes.Value{"interfaces": nics, "known_hosts_line": str(seedLine)})})
 	f.set("network-read", reply{stdout: `{"live":{"addresses":[],"dns":[]},"source":"dhcp","override":null,"roles":[` +
 		`{"role":"edge","mac":"02:00:00:00:00:02","addresses":["192.0.2.20/24"],"override":null}]}`})
 	f.then("status", reply{exit: 255, stderr: "ssh: connect to host 192.0.2.7 port 22: Connection refused"})
@@ -931,7 +931,7 @@ func TestImportedVMWaitStopsOnARefusal(t *testing.T) {
 			// The refusal, then a read that answers: a wait that tries again reads it.
 			for _, dry := range []bool{true, false} {
 				config := h.vmConfig("1.1.0", map[string]tftypes.Value{"plan_dry_run": boolean(dry),
-					"vm": h.vmBlock("1.1.0", map[string]tftypes.Value{"interfaces": nics, "known_hosts_line": str(hostLine)})})
+					"vm": h.vmBlock("1.1.0", map[string]tftypes.Value{"interfaces": nics, "known_hosts_line": str(seedLine)})})
 				var got string
 				if dry {
 					f.reset()
@@ -986,7 +986,7 @@ func TestVMReadWaitsForTheBootToSettle(t *testing.T) {
 	f.then("status", reply{exit: 255, stderr: "ssh: connect to host vm port 22: No route to host"},
 		reply{exit: 1, stderr: "error: the host daemon is not reachable"}, settled("false"), settled("true"))
 	run := func(f *vmFake) installer.VM {
-		r, _ := f.factory(Connection{KnownHostsLine: "vm ssh-ed25519 " + edKey})
+		r, _ := f.factory(Connection{KnownHostsLine: seedLine})
 		return installer.VM{Runner: r, Short: "notes"}
 	}
 	v := run(f)

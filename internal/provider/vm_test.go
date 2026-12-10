@@ -20,16 +20,36 @@ import (
 	"github.com/norvexlabs/terraform-provider-stowage/internal/target"
 )
 
+// The VM's keys: its seed's one-time P-384 key, its own P-384 key (the pinned one) and ed25519 key
+// (an older pin's), and another P-384 key no VM of the tests serves.
 const (
-	seedLine = "vm-seed-host-key ssh-ed25519 " + edKey
-	ownKey   = "AAAAC3NzaC1lZDI1NTE5AAAAIA6m3nbmS3rbQ6jH1gm8K07n6l9Tqv9c0vY2pY6J6oTd"
-	ownLine  = "192.0.2.7 ssh-ed25519 " + ownKey
+	seedKey   = "AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBG3xaXwOpQ+o1kDQuuKes09XJM8grtMyxpq4u9WYzLHhQLBbieIyEfXi9ViTbqcSie7VEXdlpr6TJYGHj2MtZPqMHJLUmXeD7cCcuFLJXKrXc+AjS5QG/fM7zDeXqyHHpw=="
+	seedLine  = "vm-seed-host-key ecdsa-sha2-nistp384 " + seedKey
+	ownKey    = "AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBD3HbV4dcMLgpr1OZI/EyeBQu807zMpoQ0NSjig9pLNDo3N+f/2NGWtA8eOPW33netOyMPIliIUk+hPzQfKKiUx+3JXvrQZdAFGW/ZUmOpXuPCUXH0NHca+YH6NdTlWqxg=="
+	ownLine   = "192.0.2.7 ecdsa-sha2-nistp384 " + ownKey
+	edOwnKey  = "AAAAC3NzaC1lZDI1NTE5AAAAIA6m3nbmS3rbQ6jH1gm8K07n6l9Tqv9c0vY2pY6J6oTd"
+	edOwnLine = "192.0.2.7 ssh-ed25519 " + edOwnKey
+	otherKey  = "AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBMcKHYTpdI+SGOB1pI97+ZQmUZR71P/RxNtAY/A9yi8QsKbHeox3JgGo/yM44tgzL2mjESNlZqqiYDcniGJf0Ob6rxQg+rH/qhkoMxDTncJsCgxKLDs92hLKYNUpvV5gTA=="
 )
 
+// hostKeysJSON is host-key --json's object of format 2: keys (`TYPE <base64>`), each under the
+// host name notes, retired or not, extra the fields after.
+func hostKeysJSON(retired bool, extra string, keys ...string) string {
+	var entries []string
+	for _, k := range keys {
+		t, _, _ := strings.Cut(k, " ")
+		entries = append(entries, fmt.Sprintf(`{"type":%q,"public_key":%q,"known_hosts_line":%q,"fingerprint":"SHA256:x"}`, t, k, "notes "+k))
+	}
+	return fmt.Sprintf(`{"format":2,"host_keys":[%s],"retired":%t%s}`, strings.Join(entries, ","), retired, extra)
+}
+
+// ownKeysJSON is the VM's own keys, retired.
+var ownKeysJSON = hostKeysJSON(true, "", "ecdsa-sha2-nistp384 "+ownKey, "ssh-ed25519 "+edOwnKey)
+
 // vmFake answers a VM's commands: each op with its queued replies, then its set one. It serves
-// one host key, as sshd does: the one-time key until the key is retired (the retire op, or a
-// status of another boot than the first: the boot after the install retires it), then the VM's
-// own. A connection that does not accept the key served fails as ssh does, exit 255.
+// one host key of a type, as sshd does: the one-time key until the key is retired (the retire op,
+// or a status of another boot than the first: the boot after the install retires it), then the
+// VM's own P-384 key, its ed25519 key beside it. A connection that does not accept the key served fails as ssh does, exit 255.
 type vmFake struct {
 	mu      sync.Mutex
 	calls   []call
@@ -149,8 +169,8 @@ func newVMFake() *vmFake {
 		"install":  {stdout: `{"format":1,"result":"done","release":{"version":"1.1.0","revision":1}}`},
 		"upgrade":  {stdout: `{"format":1,"result":"done","release":{"version":"1.1.0","revision":1}}`},
 		"rollback": {stdout: `{"format":1,"result":"done","release":{"version":"1.2.0","revision":1}}`},
-		"hostkey":  {stdout: "ssh-ed25519 " + ownKey + " root@notes\n"},
-		"retire":   {stdout: `{"format":1,"public_key":"ssh-ed25519 ` + ownKey + `","known_hosts_line":"notes ssh-ed25519 ` + ownKey + `","retired":true,"fingerprint":"SHA256:own"}`},
+		"hostkey":  {stdout: "ecdsa-sha2-nistp384 " + ownKey + " root@notes\n"},
+		"retire":   {stdout: ownKeysJSON},
 		"probe":    {}, // the installer is found
 		"updates":  {stdout: `{"channel":"stable","takes_inputs":true}`},
 	}}
@@ -199,11 +219,11 @@ func (r vmConn) Run(ctx context.Context, argv []string, stdin []byte) ([]byte, [
 	if err := ctx.Err(); err != nil {
 		return nil, nil, -1, err
 	}
-	served := edKey
+	served := seedKey
 	if f.retired {
 		served = ownKey
 	}
-	if !r.c.accepts(served) {
+	if !r.c.accepts(served) && !(f.retired && r.c.accepts(edOwnKey)) {
 		return nil, []byte("Host key verification failed."), 255, nil
 	}
 	op := vmOp(argv)
@@ -1186,7 +1206,7 @@ func TestVMUpgradeReadsTheOwnKey(t *testing.T) {
 	}
 	// Read now: the reboot retires the one-time key, and the reads after it go under the own key.
 	f.reset()
-	f.set("hostkey", reply{stdout: "ssh-ed25519 " + ownKey + "\n"})
+	f.set("hostkey", reply{stdout: "ecdsa-sha2-nistp384 " + ownKey + "\n"})
 	f.then("status", reply{stdout: vmStatusJSON("1.1.0", "boot-1", "")})
 	f.set("status", reply{stdout: vmStatusJSON("1.2.0", "boot-2", "")})
 	up := h.update(state, h.vmConfig("1.2.0", nil))
@@ -2070,7 +2090,7 @@ func TestVMRetireRetryComparesTheKey(t *testing.T) {
 		return h, f, a.NewState
 	}
 	h, f, state := setup(t)
-	f.set("retire", reply{stdout: `{"format":1,"public_key":"ssh-ed25519 ` + ownKey + `","known_hosts_line":"NOTES.example. ssh-ed25519 ` + ownKey + `","retired":true,"fingerprint":"SHA256:own"}`})
+	f.set("retire", reply{stdout: strings.ReplaceAll(ownKeysJSON, `"notes `, `"NOTES.example. `)})
 	moved := h.vmConfig("1.1.0", map[string]tftypes.Value{"vm": h.vmBlock("1.1.0", map[string]tftypes.Value{"host": str("vm.example")}),
 		"inputs": strMap(map[string]string{"ADMIN_EMAIL": "c@d"})})
 	up := h.update(state, moved)
@@ -2078,7 +2098,7 @@ func TestVMRetireRetryComparesTheKey(t *testing.T) {
 		t.Fatalf("another host field, the same key: %s seed_boot_id %s", d, vmAttr(t, h, up.NewState, "seed_boot_id"))
 	}
 	h, f, state = setup(t)
-	f.set("retire", reply{stdout: `{"format":1,"public_key":"ssh-ed25519 ` + edKey + `","known_hosts_line":"notes ssh-ed25519 ` + edKey + `","retired":true,"fingerprint":"SHA256:x"}`})
+	f.set("retire", reply{stdout: hostKeysJSON(true, "", "ecdsa-sha2-nistp384 "+otherKey)})
 	got := errorsOf(h.update(state, h.vmConfig("1.1.0", map[string]tftypes.Value{"inputs": strMap(map[string]string{"ADMIN_EMAIL": "c@d"})})).Diagnostics)
 	if !strings.Contains(got, "The VM's own host key changed") || len(f.callsOf("install")) != 0 || slices.Contains(f.ops(), "hostkey") {
 		t.Fatalf("another key: %q, calls %q", got, f.ops())
@@ -2120,7 +2140,7 @@ func TestVMUpgradeNothingStopsOnAnotherKey(t *testing.T) {
 	f.then("status", reply{stdout: vmStatusJSON("1.1.0", "boot-1", "")})
 	f.set("status", reply{stdout: vmStatusJSON("1.2.0", "boot-1", "")})
 	f.set("upgrade", reply{stdout: `{"format":1,"result":"nothing","release":{"version":"1.2.0","revision":1}}`})
-	f.set("retire", reply{stdout: `{"format":1,"public_key":"ssh-ed25519 ` + edKey + `","known_hosts_line":"notes ssh-ed25519 ` + edKey + `","retired":true,"fingerprint":"SHA256:x"}`})
+	f.set("retire", reply{stdout: hostKeysJSON(true, "", "ecdsa-sha2-nistp384 "+otherKey)})
 	up := h.update(a.NewState, h.vmConfig("1.2.0", nil))
 	if got := errorsOf(up.Diagnostics); !strings.Contains(got, "The VM's own host key changed") || !strings.Contains(got, "as <host>/<short>-stow") || len(f.callsOf("install")) != 0 {
 		t.Fatalf("got %q, calls %q", got, f.ops())
@@ -2130,7 +2150,7 @@ func TestVMUpgradeNothingStopsOnAnotherKey(t *testing.T) {
 // A state line that does not parse is said so, not taken for another key.
 func TestSameKeyAndAMalformedStateLine(t *testing.T) {
 	t.Parallel()
-	if !sameKey("a ssh-ed25519 "+ownKey, "B.example ssh-ed25519 "+ownKey) || sameKey("a ssh-ed25519 "+ownKey, "a ssh-ed25519 "+edKey) {
+	if !sameKey("a ecdsa-sha2-nistp384 "+ownKey, "B.example ecdsa-sha2-nistp384 "+ownKey) || sameKey("a ecdsa-sha2-nistp384 "+ownKey, "a ecdsa-sha2-nistp384 "+seedKey) {
 		t.Fatal("sameKey")
 	}
 	f := newVMFake()
@@ -2154,7 +2174,7 @@ func TestVMRetireCutByTheTimeout(t *testing.T) {
 	cfg := h.vmConfig("1.1.0", map[string]tftypes.Value{"timeouts": h.block("timeouts", map[string]tftypes.Value{"create": str("300ms")})})
 	a := h.apply(nil, h.plan(nil, cfg).PlannedState, cfg)
 	d := diagText(a.Diagnostics)
-	if !strings.Contains(d, "The VM's own host key was not read") || !strings.Contains(d, "ssh-keygen -lf") || strings.Contains(d, "reading it alone") {
+	if !strings.Contains(d, "The VM's own host key was not read") || !strings.Contains(d, "cat /etc/ssh/ssh_host_ecdsa384_key.pub") || strings.Contains(d, "reading it alone") {
 		t.Fatalf("%s, calls %q", d, f.ops())
 	}
 }
@@ -2165,7 +2185,7 @@ func TestVMRetireCutByTheTimeout(t *testing.T) {
 func TestVMRetireReloadNotTaken(t *testing.T) {
 	t.Parallel()
 	h, f := newVMHarness(t)
-	f.set("retire", reply{exit: 1, stdout: `{"format":1,"public_key":"ssh-ed25519 ` + ownKey + `","retired":false,"reason":"sshd did not reload: it may serve the one-time key until it does"}`,
+	f.set("retire", reply{exit: 1, stdout: hostKeysJSON(false, `,"reason":"sshd did not reload: it may serve the one-time key until it does"`, "ecdsa-sha2-nistp384 "+ownKey),
 		stderr: "error: sshd did not reload; run `sudo systemctl reload ssh`, or reboot the VM"})
 	cfg := h.vmConfig("1.1.0", nil)
 	a := h.apply(nil, h.plan(nil, cfg).PlannedState, cfg)
@@ -2187,7 +2207,7 @@ func TestVMRetryReloadNotTaken(t *testing.T) {
 	a := h.apply(nil, h.plan(nil, cfg).PlannedState, cfg)
 	f.reset()
 	f.retireNoop = false
-	f.set("retire", reply{exit: 1, stdout: `{"format":1,"public_key":"ssh-ed25519 ` + ownKey + `","retired":false,"reason":"sshd did not reload"}`})
+	f.set("retire", reply{exit: 1, stdout: hostKeysJSON(false, `,"reason":"sshd did not reload"`, "ecdsa-sha2-nistp384 "+ownKey)})
 	up := h.update(a.NewState, h.vmConfig("1.1.0", map[string]tftypes.Value{"inputs": strMap(map[string]string{"ADMIN_EMAIL": "c@d"})}))
 	if errorsOf(up.Diagnostics) != "" || vmAttr(t, h, up.NewState, "seed_boot_id") != unreadBoot || !strings.Contains(diagText(up.Diagnostics), "still not retired") ||
 		slices.Contains(f.ops()[slices.Index(f.ops(), "retire")+1:], "hostkey") {
@@ -2252,5 +2272,207 @@ func TestVMImportedPlanReportsTheTakeOver(t *testing.T) {
 	p := h.plan(resp.ImportedResources[0].State, cfg)
 	if w := warningsOf(p.Diagnostics); !strings.Contains(w, "its values differ") || !strings.Contains(w, "input ADMIN_EMAIL") {
 		t.Fatalf("%s %s %q", errorsOf(p.Diagnostics), w, f.ops())
+	}
+}
+
+// withVMAttr is state with the vm block's attribute name set to value.
+func withVMAttr(t *testing.T, h *harness, state *tfprotov6.DynamicValue, name, value string) *tfprotov6.DynamicValue {
+	t.Helper()
+	v, err := tftypes.Transform(h.value(state), func(p *tftypes.AttributePath, v tftypes.Value) (tftypes.Value, error) {
+		if p.Equal(tftypes.NewAttributePath().WithAttributeName("vm").WithAttributeName(name)) {
+			return tftypes.NewValue(tftypes.String, value), nil
+		}
+		return v, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := h.dv(h.typ, v)
+	return &d
+}
+
+// A pin of another type than P-384 (a state an older provider saved on the VM's ed25519 key) moves
+// to the VM's P-384 key at the next update, the key the VM serves beside it and proved alone; a
+// VM that does not serve the state's key stops the update; one whose installer is older (format 1)
+// keeps the pin, nothing failing; a run that fails otherwise keeps it with a warning.
+func TestVMPinMovesToP384(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T) (*harness, *vmFake, *tfprotov6.DynamicValue) {
+		h, f := newVMHarness(t)
+		cfg := h.vmConfig("1.1.0", nil)
+		a := h.apply(nil, h.plan(nil, cfg).PlannedState, cfg)
+		if d := errorsOf(a.Diagnostics); d != "" || vmAttr(t, h, a.NewState, "host_key_line") != ownLine {
+			t.Fatalf("%s %s", d, vmAttr(t, h, a.NewState, "host_key_line"))
+		}
+		f.reset()
+		f.retired = true
+		return h, f, withVMAttr(t, h, a.NewState, "host_key_line", edOwnLine)
+	}
+	change := func(h *harness) tftypes.Value {
+		return h.vmConfig("1.1.0", map[string]tftypes.Value{"inputs": strMap(map[string]string{"ADMIN_EMAIL": "c@d"})})
+	}
+	h, f, state := setup(t)
+	up := h.update(state, change(h))
+	if d := errorsOf(up.Diagnostics); d != "" || vmAttr(t, h, up.NewState, "host_key_line") != ownLine || len(up.Diagnostics) != 0 {
+		t.Fatalf("moved: %s %s", diagText(up.Diagnostics), vmAttr(t, h, up.NewState, "host_key_line"))
+	}
+	// Run through the old pin, then every later call through the P-384 key alone.
+	r := slices.Index(f.ops(), "retire")
+	if r < 0 || f.callConns[r].KnownHostsLine != edOwnLine || f.lastConn().KnownHostsLine != ownLine || len(f.lastConn().AlsoKnownHostsLines) != 0 {
+		t.Fatalf("connections: %q %+v", f.ops(), f.lastConn())
+	}
+	// Run again: nothing moves, no host-key run.
+	f.reset()
+	if up2 := h.update(up.NewState, h.vmConfig("1.1.0", map[string]tftypes.Value{"inputs": strMap(map[string]string{"ADMIN_EMAIL": "e@f"})})); errorsOf(up2.Diagnostics) != "" || slices.Contains(f.ops(), "retire") {
+		t.Fatalf("again: %s %q", diagText(up2.Diagnostics), f.ops())
+	}
+	// The VM no longer serves the state's key: stopped, nothing installed.
+	h, f, state = setup(t)
+	f.set("retire", reply{stdout: hostKeysJSON(true, "", "ecdsa-sha2-nistp384 "+ownKey)})
+	if got := errorsOf(h.update(state, change(h)).Diagnostics); !strings.Contains(got, "The VM's own host key changed") || len(f.callsOf("install")) != 0 {
+		t.Fatalf("not served: %q %q", got, f.ops())
+	}
+	// An older installer (format 1): its P-384 key read from its own fields, the pin moved; one
+	// whose OS serves none (built before Stowage 0.56.0) keeps the pin, a warning naming the upgrade.
+	h, f, state = setup(t)
+	f.set("retire", reply{stdout: `{"format":1,"public_key":"ssh-ed25519 ` + edOwnKey + `","public_key_p384":"ecdsa-sha2-nistp384 ` + ownKey + `","retired":true}`})
+	up = h.update(state, change(h))
+	if d := errorsOf(up.Diagnostics); d != "" || vmAttr(t, h, up.NewState, "host_key_line") != ownLine || len(up.Diagnostics) != 0 || len(f.callsOf("install")) != 1 {
+		t.Fatalf("format 1: %s %s %q", diagText(up.Diagnostics), vmAttr(t, h, up.NewState, "host_key_line"), f.ops())
+	}
+	h, f, state = setup(t)
+	f.set("retire", reply{stdout: `{"format":1,"public_key":"ssh-ed25519 ` + edOwnKey + `","retired":true}`})
+	up = h.update(state, change(h))
+	if d := errorsOf(up.Diagnostics); d != "" || vmAttr(t, h, up.NewState, "host_key_line") != edOwnLine || !strings.Contains(diagText(up.Diagnostics), "built before Stowage 0.56.0") || len(f.callsOf("install")) != 1 {
+		t.Fatalf("format 1 without P-384: %s %s %q", diagText(up.Diagnostics), vmAttr(t, h, up.NewState, "host_key_line"), f.ops())
+	}
+	// A run that fails: the pin kept, a warning, the update run.
+	h, f, state = setup(t)
+	f.set("retire", reply{exit: 1, stderr: "sudo: a password is required"})
+	up = h.update(state, change(h))
+	if d := errorsOf(up.Diagnostics); d != "" || vmAttr(t, h, up.NewState, "host_key_line") != edOwnLine || !strings.Contains(diagText(up.Diagnostics), "was not moved to its ecdsa-sha2-nistp384 key") || len(f.callsOf("install")) != 1 {
+		t.Fatalf("failed: %s %s %q", diagText(up.Diagnostics), vmAttr(t, h, up.NewState, "host_key_line"), f.ops())
+	}
+}
+
+// A release change moves an older pin after its reboot, once the OS the VM then runs is known (an
+// OS rolled back to may serve no P-384 key): no host-key before the upgrade; after it, the
+// P-384 key every later call accepts alone, which the state saved holds. A rollback moves it
+// after its reboot alike, and a failure there is one warning, the pin kept.
+func TestVMPinMovesAfterTheUpgrade(t *testing.T) {
+	t.Parallel()
+	h, f := newVMHarness(t)
+	cfg := h.vmConfig("1.1.0", nil)
+	a := h.apply(nil, h.plan(nil, cfg).PlannedState, cfg)
+	if d := errorsOf(a.Diagnostics); d != "" {
+		t.Fatal(d)
+	}
+	f.reset()
+	f.retired = true
+	state := withVMAttr(t, h, a.NewState, "host_key_line", edOwnLine)
+	f.set("retire", reply{stdout: ownKeysJSON})
+	f.then("status", reply{stdout: vmStatusJSON("1.1.0", "boot-1", "")})
+	f.set("status", reply{stdout: vmStatusJSON("1.2.0", "boot-2", "")})
+	up := h.update(state, h.vmConfig("1.2.0", nil))
+	if d := errorsOf(up.Diagnostics); d != "" || vmAttr(t, h, up.NewState, "host_key_line") != ownLine || vmAttr(t, h, up.NewState, "version") != "1.2.0" {
+		t.Fatalf("%s %s %q", diagText(up.Diagnostics), vmAttr(t, h, up.NewState, "host_key_line"), f.ops())
+	}
+	ops := f.ops()
+	first, last := slices.Index(ops, "retire"), -1
+	for i, op := range ops {
+		if op == "retire" {
+			last = i
+		}
+	}
+	if first < slices.Index(ops, "upgrade") || first != last || f.lastConn().KnownHostsLine != ownLine {
+		t.Fatalf("ops %q, last connection %+v", ops, f.lastConn())
+	}
+}
+
+// A rollback moves an older pin after its reboot alone: no host-key before it; the OS rolled back
+// to serving no P-384 key (built before Stowage 0.56.0) keeps the pin, one warning.
+func TestVMPinMovesAfterARollback(t *testing.T) {
+	t.Parallel()
+	h, f := newVMHarness(t)
+	withPrev := strings.Replace(vmStatusJSON("1.2.0", "boot-1", ""), `"previous":null`, `"previous":{"version":"1.1.0","revision":1}`, 1)
+	f.set("describe", reply{stdout: describeOf("1.2.0", "")})
+	f.set("status", reply{stdout: withPrev})
+	state := withVMAttr(t, h, h.create(h.vmConfig("1.2.0", nil)), "host_key_line", edOwnLine)
+	f.reset()
+	f.retired = true
+	f.then("status", reply{stdout: withPrev})
+	f.set("status", reply{stdout: vmStatusJSON("1.1.0", "boot-2", `,"boot":"passive","fallback":true`)})
+	f.set("retire", reply{stdout: `{"format":1,"public_key":"ssh-ed25519 ` + edOwnKey + `","retired":true}`})
+	a := h.update(state, h.vmConfig("1.1.0", map[string]tftypes.Value{"allow_rollback": boolean(true)}))
+	ops := f.ops()
+	if d := errorsOf(a.Diagnostics); d != "" || vmAttr(t, h, a.NewState, "host_key_line") != edOwnLine || vmAttr(t, h, a.NewState, "version") != "1.1.0" ||
+		strings.Count(diagText(a.Diagnostics), "built before Stowage 0.56.0") != 1 || len(f.callsOf("retire")) != 1 || slices.Index(ops, "retire") < slices.Index(ops, "rollback") {
+		t.Fatalf("%s %s %q", diagText(a.Diagnostics), vmAttr(t, h, a.NewState, "host_key_line"), ops)
+	}
+}
+
+// A host-key that refuses as the VM does not serve its P-384 key reads its ed25519 key alone (a P-384
+// key file there may be one sshd does not serve), kept with a warning; another refusal reads the
+// P-384 key.
+func TestVMRefusedHostKeyReadsTheServedKey(t *testing.T) {
+	t.Parallel()
+	for reason, want := range map[string]string{
+		"the VM does not serve its own P-384 host key": "/etc/ssh/ssh_host_ed25519_key.pub",
+		"the first install is not done":                "/etc/ssh/ssh_host_ecdsa384_key.pub",
+	} {
+		h, f := newVMHarness(t)
+		f.set("retire", reply{exit: 3, stdout: `{"format":2,"refused":{"reason":"` + reason + `","fix":"x"}}`})
+		key := "ecdsa-sha2-nistp384 " + ownKey
+		if strings.Contains(reason, "P-384") {
+			key = "ssh-ed25519 " + edOwnKey
+		}
+		f.set("hostkey", reply{stdout: key + "\n"})
+		cfg := h.vmConfig("1.1.0", nil)
+		a := h.apply(nil, h.plan(nil, cfg).PlannedState, cfg)
+		cats := f.callsOf("hostkey")
+		if d := diagText(a.Diagnostics); errorsOf(a.Diagnostics) != "" || !strings.Contains(d, reason) || vmAttr(t, h, a.NewState, "host_key_line") != "192.0.2.7 "+key ||
+			len(cats) != 1 || cats[0].argv[1] != want || strings.Contains(reason, "P-384") != strings.Contains(d, "host_key_line keeps its ed25519 key, which it serves. x;") {
+			t.Fatalf("%s: %s %s %q", reason, d, vmAttr(t, h, a.NewState, "host_key_line"), f.ops())
+		}
+	}
+}
+
+// A move after an upgrade's reboot that finds the VM no longer serving state's key stops, saving
+// the release the VM runs and the retirement its reboot made.
+func TestVMPinMoveStopAfterTheUpgradeSaves(t *testing.T) {
+	t.Parallel()
+	h, f := newVMHarness(t)
+	cfg := h.vmConfig("1.1.0", nil)
+	a := h.apply(nil, h.plan(nil, cfg).PlannedState, cfg)
+	f.reset()
+	f.retired = true
+	state := withVMAttr(t, h, a.NewState, "host_key_line", edOwnLine)
+	f.set("retire", reply{stdout: hostKeysJSON(true, "", "ecdsa-sha2-nistp384 "+ownKey)})
+	f.then("status", reply{stdout: vmStatusJSON("1.1.0", "boot-1", "")})
+	f.set("status", reply{stdout: vmStatusJSON("1.2.0", "boot-2", "")})
+	up := h.update(state, h.vmConfig("1.2.0", nil))
+	if got := errorsOf(up.Diagnostics); !strings.Contains(got, "The VM's own host key changed") || up.NewState == nil || vmAttr(t, h, up.NewState, "version") != "1.2.0" || vmAttr(t, h, up.NewState, "host_key_line") != edOwnLine {
+		t.Fatalf("%s %q", got, f.ops())
+	}
+}
+
+// An update that learns the VM's key (state has none) on an OS serving no P-384 key runs host-key
+// once and warns once: no move tries it again in the same apply.
+func TestVMLearntKeyIsNotMovedAgain(t *testing.T) {
+	t.Parallel()
+	h, f := newVMHarness(t)
+	f.then("retire", reply{exit: 1, stderr: "sudo: a password is required"})
+	f.then("hostkey", reply{exit: 1, stderr: "cat: permission denied"})
+	cfg := h.vmConfig("1.1.0", nil)
+	a := h.apply(nil, h.plan(nil, cfg).PlannedState, cfg)
+	if vmAttr(t, h, a.NewState, "host_key_line") != "<null>" {
+		t.Fatalf("%s", vmAttr(t, h, a.NewState, "host_key_line"))
+	}
+	f.reset()
+	f.set("retire", reply{stdout: `{"format":1,"public_key":"ssh-ed25519 ` + edOwnKey + `","retired":true}`})
+	up := h.update(a.NewState, h.vmConfig("1.1.0", map[string]tftypes.Value{"inputs": strMap(map[string]string{"ADMIN_EMAIL": "c@d"})}))
+	if d := errorsOf(up.Diagnostics); d != "" || vmAttr(t, h, up.NewState, "host_key_line") != edOwnLine || len(f.callsOf("retire")) != 1 ||
+		strings.Count(diagText(up.Diagnostics), "built before Stowage 0.56.0") != 1 {
+		t.Fatalf("%s %s %q", diagText(up.Diagnostics), vmAttr(t, h, up.NewState, "host_key_line"), f.ops())
 	}
 }

@@ -74,12 +74,14 @@ argument.
      follows (the `channel` row), else an error saving no state.
   5. The one-time key retired by the VM's own verb, `sudo -n <short>-stow host-key --json`
      (Stowage's steps, sshd's reload checked; run again it changes nothing more), whose
-     `public_key` is the VM's own key: `host_key_line`, `<host> ssh-ed25519 <base64>` (the
+     `host_keys` list the keys the VM serves: the `ecdsa-sha2-nistp384` entry's `public_key` (the
+     one type the provider pins; a list without one is an error) is the VM's own key:
+     `host_key_line`, `<host> ecdsa-sha2-nistp384 <base64>` (the
      `host` it was learnt under: a line's host field is never read, the connection naming the
      key by its alias; the verb's own host name, and its `known_hosts_line`, are not read
      either). A retirement the verb says took (`"retired": true`) is then checked by a connection
      accepting that key alone answering, reading it again (`cat
-     /etc/ssh/ssh_host_ed25519_key.pub`), tried for six polls, a minute (`… when its six polls
+     /etc/ssh/ssh_host_ecdsa384_key.pub`), tried for six polls, a minute (`… when its six polls
      (a minute) ran out`): sshd's reload is a signal its unit does not wait out, so this lets the
      next connection find its listener, and it is the one observation that the VM serves its own
      key alone before state drops the one-time key from every connection. A reload not taken

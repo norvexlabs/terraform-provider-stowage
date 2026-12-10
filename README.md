@@ -66,7 +66,9 @@ what waits for a proof is in [TODO.md](TODO.md). Not in a registry yet: [install
   through TrueNAS's API at the destroy, reading the host and its API key from `TRUENAS_ENDPOINT`
   and `TRUENAS_API_KEY` as `truenas/truenas` does (the certificate's check from
   `TRUENAS_CA_CERT` or `TRUENAS_INSECURE_SKIP_VERIFY`, this provider's own).
-- Reads installers made by **Stowage 0.35.0 or later** (machine interface format 1); the 0.40.0
+- Reads installers made by **Stowage 0.35.0 or later** (machine interface formats 1 and 2); a
+  VM seeded by `stowage_vm_seed` needs a release built by **Stowage 0.64.0 or later** (format 2:
+  the typed `host_keys`, its P-384 key pinned); the 0.40.0
   values (`pull_login`, `acme_ca_root`, the seed's `size` and `firewall`) from Stowage 0.40.0.
 
 ## Install

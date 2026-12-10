@@ -47,7 +47,7 @@ func TestParseDescribe(t *testing.T) {
 	}
 	for doc, want := range map[string]string{
 		`{"name":"notes","release":{"version":"1"}}`:                                               "predates the machine interface; use an installer made by Stowage " + MinStowage,
-		`{"format":2,"name":"notes","release":{"version":"1"}}`:                                    "format 2 is newer than this provider reads (format 1): upgrade terraform-provider-stowage",
+		`{"format":3,"name":"notes","release":{"version":"1"}}`:                                    "format 3 is newer than this provider reads (format 2): upgrade terraform-provider-stowage",
 		`{"format":0,"name":"notes","release":{"version":"1"}}`:                                    "format 0 is unknown",
 		`{"format":1,"name":"notes","short_name":"n","release":{"version":"1"},"routes":[]} {}`:    "data after",
 		`{"format":1,"name":"notes","short_name":"n","release":{"version":"1"}}`:                   "no routes: the installer predates the machine interface this provider reads; use one made by Stowage " + MinStowage,
@@ -87,7 +87,7 @@ func TestParseStatus(t *testing.T) {
 		t.Fatalf("no inputs: %+v %v", s, err)
 	}
 	for doc, want := range map[string]string{
-		`{"format":2,"name":"notes"}`:                           "format 2 is newer",
+		`{"format":3,"name":"notes"}`:                           "format 3 is newer",
 		`{"name":"notes"}`:                                      "status --json: the output has no format",
 		`{"format":1,"name":"notes","previous":{"revision":1}}`: "previous has no version",
 		`{"format":1,"name":"notes","inputs":"A"}`:              "inputs: want an array",
@@ -195,7 +195,7 @@ func TestOutcome(t *testing.T) {
 		}
 	}
 	var ferr *FormatError
-	if _, err := Outcome("install", []byte(`{"format":2,"result":"done"}`), nil, 0); !errors.As(err, &ferr) || ferr.Format != 2 {
+	if _, err := Outcome("install", []byte(`{"format":3,"result":"done"}`), nil, 0); !errors.As(err, &ferr) || ferr.Format != 3 {
 		t.Fatalf("format: %v", err)
 	}
 	if _, err := Outcome("install", []byte(`{"result":"nothing","refused":{"reason":"r","fix":"x"}}`), nil, 3); !errors.As(err, &ferr) || !ferr.Missing {

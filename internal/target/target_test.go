@@ -37,6 +37,9 @@ func TestParseKnownHostsLine(t *testing.T) {
 		}
 	}
 	for line, want := range map[string]string{
+		"host ecdsa-sha2-nistp384 " + edKey:      "the key is not a ecdsa-sha2-nistp384 key",
+		"host ssh-ed25519 AAAAB3NzaC1yc2E=":      "the key is not a ssh-ed25519 key",
+		"host ssh-ed25519 AAAA/////w==":          "the key is not a ssh-ed25519 key",
 		"":                                       "empty",
 		"host ssh-ed25519 " + edKey + "\nx":      "more than one line",
 		"@cert-authority * ssh-ed25519 " + edKey: "marker",

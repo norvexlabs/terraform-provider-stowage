@@ -16,7 +16,8 @@ import (
 // field set, copied here byte-identical: test/stack-sync.sh compares them), each with the type this
 // provider decodes it into and the keys that type reads which this file may lack: a key another
 // shape's status prints (Status reads every shape's; VMStatus embeds it), or a release's installer,
-// which status prints and describe, a result, an event or a VM's status do not.
+// which status prints and describe, a result, an event or a VM's status do not; host-key's keys of
+// format 1, which an installer built before Stowage 0.64.0 prints in place of host_keys.
 var machineFiles = map[string]struct {
 	typ    any
 	absent []string
@@ -29,7 +30,7 @@ var machineFiles = map[string]struct {
 	"result":          {typ: Result{}, absent: []string{".release.installer"}},
 	"kit-create":      {typ: IssuedKit{}},
 	"vm-seed":         {typ: Seed{}},
-	"vm-host-key":     {typ: hostKeyResult{}},
+	"vm-host-key":     {typ: hostKeyResult{}, absent: []string{".public_key", ".public_key_p384"}},
 	"vm-ssh-allow":    {typ: SSHAllow{}},
 	"backup-settings": {typ: BackupSettings{}},
 	"updates":         {typ: updatesDoc{}},

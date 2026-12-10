@@ -49,7 +49,7 @@ func TestK8sStatusNoRelease(t *testing.T) {
 		"another refusal":     {K8s{Name: "notes"}, oneReply{exit: 3, stdout: `{"format":1,"refused":{"reason":"Secret notes-stowage was written by another tool","fix":""}}`}, false, true},
 		"no refusal object":   {K8s{Name: "notes"}, oneReply{exit: 3, stderr: "error: no release notes in notes: …\n"}, false, true},
 		"a malformed object":  {K8s{Name: "notes"}, oneReply{exit: 3, stdout: "{}"}, false, true},
-		"an unknown format":   {K8s{Name: "notes"}, oneReply{exit: 3, stdout: `{"format":2,"refused":{"reason":"x","absent":true}}`}, false, true},
+		"an unknown format":   {K8s{Name: "notes"}, oneReply{exit: 3, stdout: `{"format":3,"refused":{"reason":"x","absent":true}}`}, false, true},
 	} {
 		r := c.r
 		c.k.Runner = &r

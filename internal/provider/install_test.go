@@ -252,11 +252,11 @@ func TestRefusalIsADiagnostic(t *testing.T) {
 func TestUnknownFormatIsRefused(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
-	h.fake.replies["describe"] = reply{stdout: `{"format":2,"name":"notes","release":{"version":"9.0"}}`}
+	h.fake.replies["describe"] = reply{stdout: `{"format":3,"name":"notes","release":{"version":"9.0"}}`}
 	config := h.dockerConfig(nil)
 	p := h.plan(nil, config)
 	a := h.apply(nil, p.PlannedState, config)
-	if got := errorsOf(a.Diagnostics); !strings.Contains(got, "format 2 is newer than this provider reads") || !strings.Contains(got, "upgrade terraform-provider-stowage") {
+	if got := errorsOf(a.Diagnostics); !strings.Contains(got, "format 3 is newer than this provider reads") || !strings.Contains(got, "upgrade terraform-provider-stowage") {
 		t.Fatalf("got %q", got)
 	}
 	if slices.Contains(h.fake.ops(), "install") {
@@ -435,7 +435,7 @@ func TestUpdate(t *testing.T) {
 	}
 	// So does the connection: a new key, user and key file are saved without a call (the way on
 	// that a read refused by ssh names, with -refresh=false).
-	newLine := "app.example ssh-ed25519 " + ownKey
+	newLine := "app.example ecdsa-sha2-nistp384 " + ownKey
 	config = h.dockerConfig(map[string]tftypes.Value{"docker": h.block("docker", map[string]tftypes.Value{
 		"host": str("app.example"), "user": str("deploy"), "known_hosts_line": str(newLine), "work_dir": str("/srv"), "private_key_file": str("/keys/deploy")})})
 	p = h.plan(state, config)

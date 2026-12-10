@@ -46,7 +46,7 @@ func vmAttributes() map[string]schema.Attribute {
 	vm["short_name"] = schema.StringAttribute{Optional: true, MarkdownDescription: "The installer's short name, `stowage_vm_seed`'s `short_name`: the VM runs `<short_name>-stow`."}
 	vm["host_key_line"] = schema.StringAttribute{
 		Computed:            true,
-		MarkdownDescription: "The VM's own SSH host key as a `known_hosts` line, read through the one-time key once its first install is done (`/etc/ssh/ssh_host_ed25519_key.pub`): every later connection accepts it.",
+		MarkdownDescription: "The VM's own SSH host key as a `known_hosts` line, its P-384 key (`/etc/ssh/ssh_host_ecdsa384_key.pub`), read through the one-time key once its first install is done: every later connection accepts it. A key of another type an earlier provider recorded moves to the P-384 one at the next update with a change.",
 		PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 	}
 	vm["platform"] = schema.StringAttribute{
@@ -138,6 +138,10 @@ func planVM(ctx context.Context, plan, state *installModel, resp *resource.Modif
 		}
 		if known(state.VM.SeedBootID) {
 			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("vm").AtName("seed_boot_id"), types.StringUnknown())...)
+		}
+		if known(state.VM.HostKeyLine) && !pinnedType(state.VM.HostKeyLine.ValueString()) {
+			// A pin of another type than the provider's: the update moves it (moveKey).
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("vm").AtName("host_key_line"), types.StringUnknown())...)
 		}
 	}
 	attach := withPending(attachments(plan.VM.Interfaces, state.VM.Interfaces), plan.VM.Interfaces, pendingRoles(ctx, resp.Private))
@@ -245,7 +249,7 @@ func (r *installResource) vmWithin(m *installModel, connect int) (installer.VM, 
 		return installer.VM{}, errors.New("host is not known")
 	}
 	if c.KnownHostsLine == "" {
-		return installer.VM{}, errors.New("known_hosts_line is required to install: no host key to accept yet; give the VM's own key (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on its console), or stowage_vm_seed's known_hosts_line for a VM not installed yet")
+		return installer.VM{}, errors.New("known_hosts_line is required to install: no host key to accept yet; give the VM's own key (on its console: cat /etc/ssh/ssh_host_ecdsa384_key.pub, the address put before the key), or stowage_vm_seed's known_hosts_line for a VM not installed yet")
 	}
 	run, err := r.data.NewRunner(c)
 	if err != nil {
@@ -966,12 +970,20 @@ func (r *installResource) firstBoot(ctx context.Context, v installer.VM) (*insta
 func (r *installResource) learnKey(ctx context.Context, m *installModel, v installer.VM, bootID string) (own, seed types.String, warns []string) {
 	own, err := r.retire(ctx, m, v, m.VM.Host.ValueString(), types.StringNull())
 	if err == nil {
-		return own, types.StringNull(), nil
+		return own, types.StringNull(), notPinnedWarning(own, "")
 	}
+	var refused *installer.RefusedError
+	unitFix := ""
 	if !known(own) && ctx.Err() == nil {
 		// No key from the verb (a step that failed, an installer without it, a refusal): read
-		// alone, so the connection accepts both keys whatever the verb left.
-		if key, rerr := v.HostKey(ctx); rerr == nil {
+		// alone, so the connection accepts both keys whatever the verb left. A refusal that the VM
+		// does not serve its P-384 key, whose file may be there all the same, reads its ed25519 key,
+		// which it serves.
+		noP384 := errors.As(err, &refused) && strings.Contains(refused.Reason, "P-384")
+		if noP384 {
+			unitFix = refused.Fix
+		}
+		if key, rerr := v.HostKey(ctx, !noP384); rerr == nil {
 			own = types.StringValue(m.VM.Host.ValueString() + " " + key)
 		} else {
 			err = fmt.Errorf("%w; reading it alone: %w", err, rerr)
@@ -979,13 +991,13 @@ func (r *installResource) learnKey(ctx context.Context, m *installModel, v insta
 	}
 	if !known(own) {
 		return types.StringNull(), types.StringNull(), []string{"The VM's own host key was not read\n" + err.Error() +
-			". The connection keeps accepting known_hosts_line alone, which the VM's next boot retires: give its own key there then (check it on the VM's console: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub)."}
+			". The connection keeps accepting known_hosts_line alone, which the VM's next boot retires: give its own key there then (on the VM's console: cat " + installer.OwnP384Pub + ", or " + installer.OwnEd25519Pub + " on an OS built before Stowage 0.56.0, the address before the key)."}
 	}
 	seed = types.StringValue(bootID)
 	if bootID == "" {
 		seed = types.StringValue(unreadBoot)
 	}
-	return own, seed, []string{"The VM's one-time host key was not retired\n" + err.Error() + ". " + notRetiredHint(err)}
+	return own, seed, append(notPinnedWarning(own, unitFix), "The VM's one-time host key was not retired\n"+err.Error()+". "+notRetiredHint(err))
 }
 
 // notRetiredHint is what a failed retirement leaves: the verb refused or failed (the VM serves the
@@ -1010,7 +1022,7 @@ var errNotProved = errors.New("the retirement is not proved")
 // is an error (stop): the verb has retired the one-time key, and neither key state accepts is
 // served any more.
 func (r *installResource) retryRetire(ctx context.Context, m *installModel, v installer.VM, own, seed types.String) (types.String, types.String, string, error) {
-	_, err := r.retire(ctx, m, v, m.VM.Host.ValueString(), own)
+	pinned, err := r.retire(ctx, m, v, m.VM.Host.ValueString(), own)
 	if err != nil {
 		if errors.Is(err, errOtherKey) {
 			return own, seed, "", err
@@ -1019,12 +1031,66 @@ func (r *installResource) retryRetire(ctx context.Context, m *installModel, v in
 			" known_hosts_line stays needed until then.", nil
 	}
 	// The same key: state's line stays as the plan holds it (its host field is never read, the
-	// connection naming the key by its alias).
-	return own, types.StringNull(), "", nil
+	// connection naming the key by its alias); another the VM serves beside it, of the type the
+	// provider pins, replaces it.
+	if sameKey(pinned.ValueString(), own.ValueString()) {
+		return own, types.StringNull(), "", nil
+	}
+	return pinned, types.StringNull(), "", nil
+}
+
+// notPinnedWarning is the warning ("summary\ndetail") of a key kept that is not of the type the
+// provider pins; none for one that is. fix is the VM's own refusal's (an OS whose unit did not
+// make the P-384 key), else the key's absence is an OS built before Stowage 0.56.0's.
+func notPinnedWarning(own types.String, fix string) []string {
+	if !known(own) || pinnedType(own.ValueString()) {
+		return nil
+	}
+	if fix != "" {
+		return []string{"The VM serves no " + installer.HostKeyTypes[0] + " host key\nhost_key_line keeps its ed25519 key, which it serves. " + fix + "; the next apply with a change then moves the pin to the P-384 key."}
+	}
+	return []string{"The VM serves no " + installer.HostKeyTypes[0] + " host key\nIts OS was built before Stowage 0.56.0: host_key_line keeps its ed25519 key, which it serves. Set vm.version to a release built by Stowage " + installer.HostKeysMinStowage + " or later and apply: the apply after its reboot moves the pin to the P-384 key."}
+}
+
+// pinnedType says whether line (a known_hosts line) holds a key of a type the provider pins
+// (installer.HostKeyTypes).
+func pinnedType(line string) bool {
+	k, err := target.ParseKnownHostsLine(line)
+	return err == nil && slices.Contains(installer.HostKeyTypes, k.Type)
+}
+
+// moveKey moves state's pin, own, to the VM's key of installer.HostKeyTypes when own is of another
+// type (a pin taken before the provider pinned that type) and the one-time key is retired:
+// host-key, run again through the connection accepting own (it changes nothing more), must list
+// own among the keys the VM serves (errOtherKey otherwise, which stops the apply); its pinned key
+// is then proved alone (retire) and replaces own. A VM whose installer is older (OldFormat) keeps
+// own. Any failure but errOtherKey is a warning ("summary\ndetail"), own kept: the VM still
+// serves it.
+func (r *installResource) moveKey(ctx context.Context, m *installModel, v installer.VM, own types.String) (types.String, string, error) {
+	if !known(own) || pinnedType(own.ValueString()) {
+		return own, "", nil
+	}
+	moved, err := r.retire(ctx, m, v, m.VM.Host.ValueString(), own)
+	switch {
+	case err == nil && !pinnedType(moved.ValueString()):
+		return own, notPinnedWarning(moved, "")[0], nil
+	case err == nil:
+		return moved, "", nil
+	case errors.Is(err, errOtherKey):
+		return own, "", err
+	}
+	return own, "The VM's host key pin was not moved to its " + installer.HostKeyTypes[0] + " key\n" + err.Error() +
+		". host_key_line keeps its key, which the VM still serves; the next apply with a change tries again.", nil
 }
 
 // errOtherKey is a VM whose own key is not the one state records.
 var errOtherKey = errors.New("the VM serves another key than state's host_key_line")
+
+// servesKey says whether line's key (a known_hosts line, whatever its host field) is one keys holds.
+func servesKey(keys installer.HostKeys, line string) bool {
+	k, err := target.ParseKnownHostsLine(line)
+	return err == nil && keys.Serves(k.Type+" "+k.Key)
+}
 
 // sameKey says whether two known_hosts lines hold the same key, whatever their host fields.
 func sameKey(a, b string) bool {
@@ -1034,16 +1100,18 @@ func sameKey(a, b string) bool {
 }
 
 // retire runs the VM's own verb, `sudo -n <short>-stow host-key --json` (Stowage's steps, sshd's
-// reload checked: run again, it changes nothing more), whose key is the VM's own: own, `<host>
-// <key>`, null when the verb gave none (a refusal, a failure); a reload not taken gives the key
-// with the verb's *NotRetiredError. With want known (state's key), another key stops there
-// (errOtherKey). A retirement the verb says took is then checked by a connection accepting own
+// reload checked: run again, it changes nothing more), whose pinned key (installer.HostKeyTypes')
+// is the VM's own: own, `<host> <key>`, null when the verb gave none (a refusal, a failure); a
+// reload not taken gives the key with the verb's *NotRetiredError. With want known (state's key),
+// a VM that does not serve that key among its own stops there (errOtherKey); one that does gives
+// its pinned key, which replaces want when it is another (a pin moved to the preferred type). A retirement the verb says took is then checked by a connection accepting own
 // alone, before state drops the one-time key from every connection: sshd's reload is a signal
 // systemctl does not wait out (its listener reopens after), so six attempts a poll apart (a
 // minute in production) within the resource's timeout let the next connection find it; the one
 // observation that own alone is served, else errNotProved.
 func (r *installResource) retire(ctx context.Context, m *installModel, v installer.VM, host string, want types.String) (types.String, error) {
-	key, err := v.RetireHostKey(ctx)
+	keys, err := v.RetireHostKey(ctx)
+	key := keys.Own
 	var nr *installer.NotRetiredError
 	if err != nil && !errors.As(err, &nr) {
 		if ctx.Err() != nil {
@@ -1057,7 +1125,7 @@ func (r *installResource) retire(ctx context.Context, m *installModel, v install
 			return own, fmt.Errorf("state's host_key_line: %w", perr)
 		}
 	}
-	if known(want) && !sameKey(own.ValueString(), want.ValueString()) {
+	if known(want) && !servesKey(keys, want.ValueString()) {
 		return own, fmt.Errorf("%w: host-key printed %s, and state records %s. The one-time key is retired or being retired: give known_hosts_line %q (the key the VM's own verb printed, through the key state accepts), then `tofu state rm` this resource and `tofu import` it as <host>/<short>-stow", errOtherKey, key, want.ValueString(), own.ValueString())
 	}
 	if nr != nil {
@@ -1082,7 +1150,7 @@ func (r *installResource) retire(ctx context.Context, m *installModel, v install
 		if ctx.Err() != nil {
 			return own, fmt.Errorf("%w: the VM did not answer under its own key alone when %s ran out", errNotProved, resourceTimeout)
 		}
-		if _, last = ov.HostKey(ctx); last == nil {
+		if _, last = ov.HostKey(ctx, true); last == nil {
 			return own, nil
 		}
 	}
@@ -1097,6 +1165,8 @@ type vmUpdate struct {
 	v installer.VM
 	// tried: this update's key step tried a retirement that failed; release() does not again.
 	tried bool
+	// move: the plan left host_key_line unknown, so a pin of another type moves (moveKey).
+	move  bool
 	diags *diag.Diagnostics
 	save  func(*installModel) bool
 }
@@ -1172,8 +1242,25 @@ func (u *vmUpdate) release(ctx context.Context, final, was *installModel, st *in
 			u.diags.AddWarning(summary, detail)
 		}
 	}
-	if !seed.Equal(was.VM.SeedBootID) {
-		// Retired: state and the connection accept the VM's own key alone from here on.
+	if !known(seed) && u.move {
+		// The VM runs the new release: a pin of another type than the provider's moves.
+		var warn string
+		var stop error
+		if line, warn, stop = u.r.moveKey(ctx, was, u.v, line); stop != nil {
+			u.diags.AddError("The VM's own host key changed", stop.Error())
+			vmw := *was.VM
+			vmw.SeedBootID = seed // the followed reboot's retirement stands
+			was.VM = &vmw
+			u.failed(was, now, "", desired, nil, false)
+			return
+		} else if warn != "" {
+			summary, detail, _ := strings.Cut(warn, "\n")
+			u.diags.AddWarning(summary, detail)
+		}
+	}
+	if !seed.Equal(was.VM.SeedBootID) || !line.Equal(was.VM.HostKeyLine) {
+		// Retired, or the pin moved: state and the connection accept the VM's own key alone from
+		// here on.
 		keyed, v, err := u.r.rekey(*was, line, seed)
 		*was = keyed
 		if err != nil {
@@ -1227,7 +1314,8 @@ func (u *vmUpdate) release(ctx context.Context, final, was *installModel, st *in
 	}
 	applyVMStatus(final, now, false)
 	vm := *final.VM
-	vm.SeedBootID = was.VM.SeedBootID // null once a followed reboot retired the one-time key
+	vm.SeedBootID = was.VM.SeedBootID   // null once a followed reboot retired the one-time key
+	vm.HostKeyLine = was.VM.HostKeyLine // moved after the reboot (moveKey), else as before
 	final.VM = &vm
 	retireSeed(final, now)
 	u.save(final)
@@ -1377,9 +1465,11 @@ func (r *installResource) updateVM(ctx context.Context, req resource.UpdateReque
 	// every state this update saves holds.
 	own, seed := state.VM.HostKeyLine, state.VM.SeedBootID
 	var warns []string
+	learnt := false // host-key ran here: no move tries it again
 	switch {
 	case !known(own):
 		own, seed, warns = r.learnKey(ctx, &conn, v, st.BootID)
+		learnt = true
 	case known(seed) && seed.ValueString() != unreadBoot && st.BootID != "" && st.BootID != seed.ValueString():
 		seed = types.StringNull() // a later boot retired it
 	case known(seed) && step == stay:
@@ -1387,6 +1477,21 @@ func (r *installResource) updateVM(ctx context.Context, req resource.UpdateReque
 		var warn string
 		var stop error
 		if own, seed, warn, stop = r.retryRetire(ctx, &conn, v, own, seed); stop != nil {
+			resp.Diagnostics.AddError("The VM's own host key changed", stop.Error())
+			return
+		} else if warn != "" {
+			warns = append(warns, warn)
+		}
+	}
+	moveLater := plan.VM.HostKeyLine.IsUnknown() && !learnt
+	if !known(seed) && moveLater && step == stay {
+		// A pin of another type than the provider's (taken before it pinned that type) moves,
+		// as planned (planVM): here without a release change; with one, release() moves it after
+		// the reboot, once the OS the VM then runs (an upgrade's or a rollback's) is known.
+		moveLater = false
+		var warn string
+		var stop error
+		if own, warn, stop = r.moveKey(ctx, &conn, v, own); stop != nil {
 			resp.Diagnostics.AddError("The VM's own host key changed", stop.Error())
 			return
 		} else if warn != "" {
@@ -1410,7 +1515,7 @@ func (r *installResource) updateVM(ctx context.Context, req resource.UpdateReque
 	}
 	if step != stay && !known(own) {
 		resp.Diagnostics.AddError("The VM's own host key is not known",
-			"It could not be read (the warning says why). The release change's reboot would retire the key this connection accepts, and could not be followed: nothing was run. Give known_hosts_line the VM's own key (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on its console), then apply again.")
+			"It could not be read (the warning says why). The release change's reboot would retire the key this connection accepts, and could not be followed: nothing was run. Give known_hosts_line the VM's own key (on its console: cat /etc/ssh/ssh_host_ecdsa384_key.pub, the address put before the key), then apply again.")
 		return
 	}
 	// was is state as the VM stands before the release change: after the re-run, the plan's
@@ -1507,7 +1612,7 @@ func (r *installResource) updateVM(ctx context.Context, req resource.UpdateReque
 	// does not try again in the same apply. The key step's own retry runs only without a release
 	// change, so release() never follows it.
 	tried := !known(state.VM.HostKeyLine) && known(seed)
-	vu := &vmUpdate{r: r, v: v, tried: tried, diags: &resp.Diagnostics, save: save}
+	vu := &vmUpdate{r: r, v: v, tried: tried, move: moveLater, diags: &resp.Diagnostics, save: save}
 	vu.release(ctx, &final, &was, st, desired, later, step == rollback)
 }
 
@@ -1731,7 +1836,7 @@ func shortNameFixed(diags *diag.Diagnostics, was, now string) {
 // renameFix is what to do when the VM runs another installer than state names.
 const renameFix = "When the VM runs another installer (a release that renamed it, an import under a wrong name; `ls /usr/sbin/*-stow` on the VM names it): " +
 	"give known_hosts_line the VM's own key — state's host_key_line (when seed_boot_id is set too, the VM still serves its one-time key: reboot the VM first, which retires it), " +
-	"else the key checked on the VM's console (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub) —, then `tofu state rm` this resource and `tofu import` it as <host>/<short>-stow."
+	"else the key read on the VM's console (cat /etc/ssh/ssh_host_ecdsa384_key.pub, or ssh_host_ed25519_key.pub on an OS built before Stowage 0.56.0, the address put before the key) —, then `tofu state rm` this resource and `tofu import` it as <host>/<short>-stow."
 
 // missingCtl says, for err, a failed run of v's installer, whether the VM's shell finds no such
 // installer (HasCtl: whatever the shell, its language or the exit it gave a missing command —

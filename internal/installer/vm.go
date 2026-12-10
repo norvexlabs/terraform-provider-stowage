@@ -668,19 +668,42 @@ func head(b []byte) string {
 	return strings.ToValidUTF8(string(b[:max]), "") + "…"
 }
 
-// HostKey reads the VM's own ed25519 host key, `ssh-ed25519 <base64>`, through the connection,
-// whose pinned key vouches for it: the key the VM serves alone once its one-time key retired.
-func (v VM) HostKey(ctx context.Context) (string, error) {
-	stdout, stderr, exit, err := v.Runner.Run(ctx, []string{"cat", "/etc/ssh/ssh_host_ed25519_key.pub"}, nil)
+// OwnP384Pub is the VM's own P-384 host key's public half, which its OS bundle makes (Stowage
+// 0.56.0 and later).
+const OwnP384Pub = "/etc/ssh/ssh_host_ecdsa384_key.pub"
+
+// OwnEd25519Pub is the VM's own ed25519 host key's public half, which every OS of Stowage's
+// serves.
+const OwnEd25519Pub = "/etc/ssh/ssh_host_ed25519_key.pub"
+
+// HostKey reads the VM's own host key through the connection, whose pinned key vouches for it:
+// its P-384 key, `ecdsa-sha2-nistp384 <base64>`, the key the VM is pinned by, else (withP384 false,
+// or its file not readable on the VM: an OS built before Stowage 0.56.0) its ed25519 key, which it
+// always serves; an ssh failure, or a file holding no P-384 key, is no fallback.
+func (v VM) HostKey(ctx context.Context, withP384 bool) (string, error) {
+	if withP384 {
+		key, err := v.hostKeyFile(ctx, OwnP384Pub, HostKeyTypes[0])
+		// The ed25519 key only when the P-384 file is not there (cat failing on the VM, not ssh).
+		var fe *FailedError
+		if err == nil || ctx.Err() != nil || !errors.As(err, &fe) || fe.Exit == 255 {
+			return key, err
+		}
+	}
+	return v.hostKeyFile(ctx, OwnEd25519Pub, "ssh-ed25519")
+}
+
+// hostKeyFile reads the public key file path, a key of type typ.
+func (v VM) hostKeyFile(ctx context.Context, path, typ string) (string, error) {
+	stdout, stderr, exit, err := v.Runner.Run(ctx, []string{"cat", path}, nil)
 	if err != nil {
 		return "", fmt.Errorf("reading the VM's host key: %w", err)
 	}
 	if exit != 0 {
-		return "", &FailedError{Verb: "reading the VM's host key", Exit: exit, Stderr: tail(stderr)}
+		return "", &FailedError{Verb: "reading the VM's host key " + path, Exit: exit, Stderr: tail(stderr)}
 	}
 	f := strings.Fields(string(stdout))
-	if len(f) < 2 || f[0] != "ssh-ed25519" {
-		return "", fmt.Errorf("reading the VM's host key: no ed25519 key in %q", tail(stdout))
+	if len(f) < 2 || f[0] != typ {
+		return "", fmt.Errorf("reading the VM's host key: no %s key in %s (%q)", typ, path, tail(stdout))
 	}
 	line := f[0] + " " + f[1]
 	if _, err := target.ParseKnownHostsLine(line); err != nil {
@@ -708,14 +731,40 @@ func (v VM) Boot(ctx context.Context, name string) error {
 	return nil
 }
 
-// hostKeyResult is the VM's `<short>-stow host-key --json`: its own SSH host key, and whether the
-// seed's one-time key is retired (its files gone, sshd's reload taken), the reason when not.
+// hostKeyResult is the VM's `<short>-stow host-key --json`: its own SSH host keys, and whether
+// the seed's one-time key is retired (its files gone, sshd's reload taken), the reason when not.
 type hostKeyResult struct {
-	Format    *int   `json:"format"`
-	PublicKey string `json:"public_key"`
-	Retired   *bool  `json:"retired"`
-	Reason    string `json:"reason"`
+	Format   *int           `json:"format"`
+	HostKeys []HostKeyEntry `json:"host_keys"`
+	Retired  *bool          `json:"retired"`
+	Reason   string         `json:"reason"`
+	// PublicKey and PublicKeyP384 are OldFormat's keys (an installer built before Stowage
+	// HostKeysMinStowage): its ed25519 key, and its P-384 key from Stowage 0.56.0 on.
+	PublicKey     string `json:"public_key"`
+	PublicKeyP384 string `json:"public_key_p384"`
 }
+
+// oldHostKeys is an OldFormat document's keys as host_keys entries: its P-384 key, which an OS
+// built before Stowage 0.56.0 does not serve, and its ed25519 key.
+func (h hostKeyResult) oldHostKeys() []HostKeyEntry {
+	var out []HostKeyEntry
+	for _, k := range []string{h.PublicKeyP384, h.PublicKey} {
+		if t, _, ok := strings.Cut(k, " "); ok {
+			out = append(out, HostKeyEntry{Type: t, PublicKey: k})
+		}
+	}
+	return out
+}
+
+// HostKeys is what RetireHostKey read: Own, the key of HostKeyTypes the provider pins (`TYPE
+// <base64>`), and All, every key the VM serves, alike.
+type HostKeys struct {
+	Own string
+	All []string
+}
+
+// Serves says whether key (`TYPE <base64>`) is one the VM serves.
+func (k HostKeys) Serves(key string) bool { return slices.Contains(k.All, key) }
 
 // NotRetiredError is a host-key run that read the VM's own key but whose retirement did not take
 // (sshd did not reload): the VM may serve the one-time key until it does. Reason and Stderr are
@@ -730,20 +779,23 @@ func (e *NotRetiredError) Error() string {
 	return msg
 }
 
-// RetireHostKey runs `sudo -n <short>-stow host-key --json` on the VM: the VM's own ed25519 host
-// key, "ssh-ed25519 <base64>" (`public_key`, whatever the VM's host name), and the seed's one-time
-// key retired by Stowage's own steps (run again, it changes nothing more). A run whose reload did
-// not take (exit 1, `"retired": false`) gives the key with a *NotRetiredError; a refusal (exit 3:
-// a recovery or live boot, not run as root, the first install not done) is a *RefusedError, no
-// key; any other failure, no key.
-func (v VM) RetireHostKey(ctx context.Context) (string, error) {
+// RetireHostKey runs `sudo -n <short>-stow host-key --json` on the VM: the VM's own host keys
+// (host_keys' `public_key`s, whatever the VM's host name), the one pinned picked by HostKeyTypes,
+// and the seed's one-time key retired by Stowage's own steps (run again, it changes nothing more).
+// A run whose reload did not take (exit 1, `"retired": false`) gives the keys with a
+// *NotRetiredError; a refusal (exit 3: a recovery or live boot, not run as root, the first install
+// not done, no P-384 key served) is a *RefusedError, no key; an installer of OldFormat (made
+// before Stowage HostKeysMinStowage) is read from its own fields, its P-384 key pinned, else
+// (an OS built before Stowage 0.56.0, which serves none) its ed25519 key, which the caller keeps
+// with a warning until an upgrade gives the P-384 one; any other failure, no key.
+func (v VM) RetireHostKey(ctx context.Context) (HostKeys, error) {
 	ctl, err := v.ctl()
 	if err != nil {
-		return "", err
+		return HostKeys{}, err
 	}
 	stdout, stderr, exit, err := v.Runner.Run(ctx, []string{"sudo", "-n", ctl, "host-key", "--json"}, nil)
 	if err != nil {
-		return "", fmt.Errorf("host-key: %w", err)
+		return HostKeys{}, fmt.Errorf("host-key: %w", err)
 	}
 	const doc = "host-key --json"
 	out := bytes.TrimSpace(stdout)
@@ -754,37 +806,47 @@ func (v VM) RetireHostKey(ctx context.Context) (string, error) {
 	case exit == 3:
 		r, err := ParseRefused(doc, stdout, stderr)
 		if err != nil {
-			return "", err
+			return HostKeys{}, err
 		}
-		return "", r
+		return HostKeys{}, r
 	case exit == 1 && len(out) == 0 && bytes.Contains(stderr, []byte("unknown command")):
-		return "", failed(fmt.Errorf("the VM's %s has no host-key verb: its OS carries an installer built before Stowage %s's; the reboot of the next release change retires the one-time key: set vm.version to a release built by Stowage %s or later and apply", ctl, MinStowage, MinStowage))
+		return HostKeys{}, failed(fmt.Errorf("the VM's %s has no host-key verb: its OS carries an installer built before Stowage %s's; the reboot of the next release change retires the one-time key: set vm.version to a release built by Stowage %s or later and apply", ctl, MinStowage, MinStowage))
 	case exit != 0 && exit != 1, len(out) == 0:
-		return "", failed(nil)
+		return HostKeys{}, failed(nil)
 	}
 	var h hostKeyResult
 	if err := decodeOne(doc, out, &h); err != nil {
-		return "", failed(err)
+		return HostKeys{}, failed(err)
 	}
 	if err := checkFormat(doc, h.Format); err != nil {
-		return "", err
+		return HostKeys{}, err
+	}
+	if *h.Format == OldFormat {
+		h.HostKeys = h.oldHostKeys()
 	}
 	if h.Retired == nil {
-		return "", failed(fmt.Errorf("%s: no retired: the installer breaks the machine interface", doc))
+		return HostKeys{}, failed(fmt.Errorf("%s: no retired: the installer breaks the machine interface", doc))
 	}
-	f := strings.Fields(h.PublicKey)
-	if len(f) != 2 || f[0] != "ssh-ed25519" {
-		return "", failed(fmt.Errorf("%s: public_key %q is not an ed25519 public key (`ssh-ed25519 <base64>`)", doc, h.PublicKey))
+	own, err := pickHostKey(doc, h.HostKeys)
+	if err != nil && *h.Format == OldFormat && h.PublicKeyP384 == "" {
+		// An OS built before Stowage 0.56.0 serves no P-384 key: its ed25519 key, still served,
+		// is the one kept (the caller warns, the upgrade moves it).
+		if _, perr := target.ParseKnownHostsLine(h.PublicKey); perr == nil && strings.HasPrefix(h.PublicKey, "ssh-ed25519 ") {
+			own, err = HostKeyEntry{Type: "ssh-ed25519", PublicKey: h.PublicKey}, nil
+		}
 	}
-	if _, err := target.ParseKnownHostsLine(h.PublicKey); err != nil {
-		return "", failed(fmt.Errorf("%s: public_key: %w", doc, err))
+	if err != nil {
+		return HostKeys{}, failed(err)
 	}
-	key := f[0] + " " + f[1]
+	keys := HostKeys{Own: own.PublicKey}
+	for _, k := range h.HostKeys {
+		keys.All = append(keys.All, k.PublicKey)
+	}
 	switch {
 	case exit == 0 && *h.Retired:
-		return key, nil
+		return keys, nil
 	case exit == 1 && !*h.Retired:
-		return key, &NotRetiredError{Reason: cmp.Or(h.Reason, "sshd did not reload"), Stderr: tail(stderr)}
+		return keys, &NotRetiredError{Reason: cmp.Or(h.Reason, "sshd did not reload"), Stderr: tail(stderr)}
 	}
-	return "", failed(fmt.Errorf("%s: exit %d with retired %v: the installer breaks the machine interface", doc, exit, *h.Retired))
+	return HostKeys{}, failed(fmt.Errorf("%s: exit %d with retired %v: the installer breaks the machine interface", doc, exit, *h.Retired))
 }
