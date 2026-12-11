@@ -3,7 +3,7 @@
 #   make check  → target checks   (gofmt, go vet, staticcheck, govulncheck, the hooks' test, go test -race)
 #   make build  → target bin      (the provider binary exported to ./bin, only after green checks)
 #   make check  → target docs-check too (docs/ regenerated from OpenTofu's schema of the build: no difference)
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 
 FROM golang:${GO_VERSION}-bookworm AS base
 WORKDIR /src

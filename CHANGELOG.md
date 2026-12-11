@@ -24,6 +24,13 @@ follow [SemVer](https://semver.org/).
 - Status and every other document of an installer built before Stowage 0.64.0 are still read, so
   such a VM, or a Docker or Kubernetes install, is upgraded as before.
 
+### Security
+
+- Built with Go 1.27.5 (net/http, HTTP/2, mime/multipart and encoding/json fixes GO-2026-7037,
+  7038, 7039, 7049, 7051 and 7052) and golang.org/x/net 0.64.0.
+- `registry_ca`'s documentation says which verifier checks the mirror's chain on macOS and
+  Windows: the platform's first, with its distrust dates, then Go's against `registry_ca` alone.
+
 ## [0.17.0] - 2026-12-10
 
 ### Changed
