@@ -151,6 +151,10 @@ certificate never enter the tree; `keys/` holds the public key only.
 - **The installer decides**: no version ordering, no copy of an installer rule. The provider's own
   checks are only about what it owns: state, the target's command line, SSH trust, plan-time
   first-install-only settings.
+- **A Stowage floor is a tested refusal, never prose alone** (Stowage's rule: readers test named
+  features): what the provider needs of an installer is a machine `format` or a named
+  capability it checks, refused at plan naming the feature and the Stowage release that brings it;
+  a release the installer itself is too old for is the installer's refusal (exit 3), relayed.
 - **Secrets never on a command line or in state**: write-only attributes, sent on standard input
   (a tar into a private temporary directory on the target). A test proves it for each secret.
 - **SSH trusts the key given, and no other**: `StrictHostKeyChecking=yes` against a private
