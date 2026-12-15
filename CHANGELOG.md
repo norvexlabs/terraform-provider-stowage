@@ -3,6 +3,14 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
+## [0.19.0]
+
+### Security
+
+- Each release is audited before it is published, as a Stowage project's release is: every
+  binary keeps its symbol table and is refused when govulncheck finds a known vulnerable function
+  linked in it. The binaries are a little larger.
+
 ## [0.18.0] - 2026-12-11
 
 ### Changed

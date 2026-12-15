@@ -13,7 +13,7 @@ builds:
     flags:
       - -trimpath
     ldflags:
-      - "-s -w -buildid= -X main.version={{ .Version }}"
+      - "-w -buildid= -X main.version={{ .Version }}"
     goos: [freebsd, windows, linux, darwin]
     goarch: [amd64, "386", arm, arm64]
     ignore:

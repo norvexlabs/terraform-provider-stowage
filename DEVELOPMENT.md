@@ -22,7 +22,7 @@ Docker is the only requirement.
 | `make hooks` | commit identity + .githooks |
 | `make hooks-test` | the hooks' test (test/hooks.sh) on this machine; make check runs it too |
 | `make stack-sync` | `internal/installer/testdata/machine/*.json` compared byte for byte with a Stowage checkout (`STOWAGE_DIR`, default `../stowage`; test/stack-sync.sh); prints PASS |
-| `make release-check` | goreleaser check + a snapshot release (zips, manifest, checksums; unsigned) in dist/, in Docker |
+| `make release-check` | goreleaser check + a snapshot release (zips, manifest, checksums; unsigned) in dist/, each binary audited (its symbol table kept, `govulncheck -mode binary` refusing a known vulnerable function it links), in Docker |
 | `make acc-k8s` | the Kubernetes target through tofu on a kind cluster, against a real Stowage, in a container; prints PASS |
 | `make acc-vm` | the VM target and `stowage_vm_seed` on a real TrueNAS VM (`STOWAGE_VM_ENV=<file>`), in the same container; prints PASS |
 | `make acc-vm-names` | the names of the variables STOWAGE_VM_ENV gives that container (never a value); runs nothing |

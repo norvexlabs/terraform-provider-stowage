@@ -49,7 +49,7 @@ make shell     # interactive toolchain container
 make hooks     # commit identity + .githooks
 make hooks-test  # the hooks' test (test/hooks.sh) on this machine; make check runs it too
 make stack-sync  # the machine objects the tests read, against a Stowage checkout (STOWAGE_DIR, default ../stowage)
-make release-check # goreleaser check + a snapshot release (zips, manifest, checksums; unsigned) in dist/, in Docker
+make release-check # goreleaser check + a snapshot release (zips, manifest, checksums; unsigned) in dist/, in Docker; each binary audited: symbol table kept, govulncheck -mode binary refuses linked vulnerable code
 ```
 
 The host's Go toolchain is for iteration (`go test ./internal/<pkg>`), never a gate. Go version:
@@ -102,7 +102,10 @@ self-review against the code it describes is enough. Every other commit clears, 
 1. **`make check`** green, then **`make build`**, then **`make stack-sync`** (it needs a Stowage
    checkout, so CI does not run it): the machine objects `internal/installer`'s tests read are Stowage's own
    files of them (`internal/install/testdata/machine`), copied as they are — a change on Stowage's
-   side is copied here, and a field it breaks is fixed here, in the same slice.
+   side is copied here, and a field it breaks is fixed here, in the same slice. A change to
+   `.goreleaser.yml`, a workflow or the Makefile's `release-check` runs **`make release-check`**
+   (each binary built audited as a Stowage project's release is: its symbol table kept, and
+   `govulncheck -mode binary` refusing a known vulnerable function it links).
 2. **Docs in sync**: README.md names everything the diff makes visible to a user (attributes,
    defaults, refusals, plan errors, commands run on the target, files written there).
 3. **CHANGELOG.md**: a user-facing line under the top `## [x.y.z]` (undated while unreleased). No
