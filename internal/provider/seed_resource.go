@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -67,6 +68,7 @@ type seedModel struct {
 	Gateway        types.String   `tfsdk:"gateway"`
 	DNS            types.List     `tfsdk:"dns"`
 	IPv6           types.Bool     `tfsdk:"ipv6"`
+	StackIPv6      types.Bool     `tfsdk:"stack_ipv6"`
 	Address6       types.String   `tfsdk:"address6"`
 	Gateway6       types.String   `tfsdk:"gateway6"`
 	TuneProfile    types.String   `tfsdk:"tune_profile"`
@@ -183,6 +185,8 @@ func (r *seedResource) Schema(ctx context.Context, _ resource.SchemaRequest, res
 			"gateway":        str("With `network = \"static\"`: the gateway (`--gateway`)."),
 			"dns":            list("With `network = \"static\"`: the DNS servers (`--dns`)."),
 			"ipv6": schema.BoolAttribute{Optional: true, MarkdownDescription: "Turn IPv6 on (`--ipv6`).",
+				PlanModifiers: []planmodifier.Bool{boolplanmodifier.RequiresReplace()}},
+			"stack_ipv6": schema.BoolAttribute{Optional: true, MarkdownDescription: "IPv6 on the stack's network apart from the VM link's (`--stack-ipv6`): `true` with `ipv6` left out gives the stack IPv6 alone, so the front serves a client that reaches the VM over an overlay interface (a mesh VPN) by its own IPv6 address while the link stays IPv4 (no router solicitation, no boot wait for an IPv6 route); `false` with `ipv6` gives the link's alone; null follows `ipv6`. Taken with `network = \"boot\"`. Refused before the seed is made when the installer does not name the capability `stack-ipv6` (a release built by Stowage before 0.67.0).",
 				PlanModifiers: []planmodifier.Bool{boolplanmodifier.RequiresReplace()}},
 			"address6":     str("With `ipv6`: a static IPv6 address with its prefix (`--address6`)."),
 			"gateway6":     str("With `address6`: the IPv6 gateway (`--gateway6`)."),
@@ -343,6 +347,13 @@ func (r *seedResource) Create(ctx context.Context, req resource.CreateRequest, r
 		resp.Diagnostics.AddError("No Kairos shape", fmt.Sprintf("%s %s offers %v, not kairos: it has no VM to seed.", desc.Name, desc.Release.Version, desc.Shapes))
 		return
 	}
+	// A flag the installer would refuse as unknown is refused here, naming the release that takes it.
+	if args.StackIPv6 != nil && !slices.Contains(desc.Capabilities, installer.CapStackIPv6) {
+		resp.Diagnostics.AddAttributeError(path.Root("stack_ipv6"), "stack_ipv6 needs a newer release",
+			fmt.Sprintf("%s %s was built by Stowage %s, whose installer does not name the capability %s: stack_ipv6 needs a release built by Stowage %s or later. Leave stack_ipv6 out, or seed a newer release.",
+				desc.Name, desc.Release.Version, cmp.Or(desc.StowageVersion, "(unrecorded)"), installer.CapStackIPv6, installer.StackIPv6MinStowage))
+		return
+	}
 	seed, err := d.Seed(ctx, args, r.seedLogin(host))
 	if err != nil {
 		addInstallerError(&resp.Diagnostics, "Seeding a VM of "+desc.Name, err)
@@ -500,7 +511,7 @@ func (r *seedResource) seedArgs(ctx context.Context, m *seedModel, diags *diag.D
 		Channel: m.Channel.ValueString(), Network: m.Network.ValueString(), Address: m.Address.ValueString(),
 		Gateway: m.Gateway.ValueString(), Address6: m.Address6.ValueString(), Gateway6: m.Gateway6.ValueString(),
 		TuneProfile: m.TuneProfile.ValueString(), Timezone: m.Timezone.ValueString(), Device: m.Device.ValueString(), BaseURL: m.BaseURL.ValueString(),
-		TLS: m.TLS.ValueString(), IPv6: m.IPv6.ValueBool(), HTTPPort: m.HTTPPort.ValueInt64(), HTTPSPort: m.HTTPSPort.ValueInt64(),
+		TLS: m.TLS.ValueString(), IPv6: m.IPv6.ValueBool(), StackIPv6: m.StackIPv6.ValueBoolPointer(), HTTPPort: m.HTTPPort.ValueInt64(), HTTPSPort: m.HTTPSPort.ValueInt64(),
 		DNS: list(m.DNS), SSHAllow: list(m.SSHAllow),
 		Hosts: stringMap(ctx, m.AddHosts, diags), Interfaces: stringMap(ctx, m.Interfaces, diags),
 		Domains: stringMap(ctx, m.Domains, diags), Inputs: stringMap(ctx, m.Inputs, diags),

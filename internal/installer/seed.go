@@ -239,14 +239,24 @@ func ParseSeed(b []byte) (*Seed, error) {
 	return &s, nil
 }
 
+// CapStackIPv6 is the capability of an installer whose `vm seed` takes --stack-ipv6; the
+// provider passes stack_ipv6 to no other. StackIPv6MinStowage is the Stowage release that brings
+// it, named in the refusal alone.
+const (
+	CapStackIPv6        = "stack-ipv6"
+	StackIPv6MinStowage = "0.67.0"
+)
+
 // SeedArgs are `vm seed`'s flags. Strings left empty and zero ports are not given.
 type SeedArgs struct {
 	Platform, Hostname, User, Channel             string
 	Network, Address, Gateway, Address6, Gateway6 string
 	TuneProfile, Timezone, Device, TLS            string
 	// BaseURL is where a netbooted machine reads its files (--base-url).
-	BaseURL                            string
-	IPv6                               bool
+	BaseURL string
+	IPv6    bool
+	// StackIPv6 is the stack's IPv6 apart from the link's (--stack-ipv6=<v>); nil follows IPv6.
+	StackIPv6                          *bool
 	HTTPPort, HTTPSPort                int64
 	DNS, SSHAllow                      []string
 	Hosts, Interfaces, Domains, Inputs map[string]string
@@ -280,6 +290,9 @@ func (a SeedArgs) argv() ([]string, map[string]string, error) {
 	}
 	if a.IPv6 {
 		args = append(args, "--ipv6")
+	}
+	if a.StackIPv6 != nil {
+		args = append(args, "--stack-ipv6="+strconv.FormatBool(*a.StackIPv6))
 	}
 	if a.AwaitSecrets {
 		args = append(args, "--await-secrets")

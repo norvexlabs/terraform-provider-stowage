@@ -3,6 +3,16 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
+## [0.20.0]
+
+### Added
+
+- `stowage_vm_seed.stack_ipv6`: IPv6 on the stack's network apart from the VM link's. `true`
+  with `ipv6` left out gives the stack IPv6 alone, so the front serves a client that reaches the
+  VM over an overlay interface (a mesh VPN) by its own IPv6 address while the link stays IPv4;
+  `false` with `ipv6` gives the link's alone; null follows `ipv6`, as before. It needs a release
+  built by Stowage 0.67.0 or later: an older one is refused before the seed is made.
+
 ## [0.19.0] - 2026-12-15
 
 ### Security

@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -764,5 +765,44 @@ func TestSeedCtlPathWithoutACache(t *testing.T) {
 	r = ctlOn{s, s.otherMachine(cache, nil, get, nil)}.read(&nullCtl)
 	if got := s.attrs(r.NewState)["ctl_path"]; diagText(r.Diagnostics) != "" || gets != 1 || !strings.HasPrefix(asString(t, got), cache+"/") {
 		t.Fatalf("null, a cache: %s, %d reads, ctl_path %v", diagText(r.Diagnostics), gets, got)
+	}
+}
+
+// stack_ipv6 reaches vm seed only from an installer naming the capability stack-ipv6: another is
+// refused before the seed runs, naming the Stowage release that brings it; null gives no flag.
+func TestSeedStackIPv6(t *testing.T) {
+	t.Parallel()
+	kairos := strings.Replace(describe1, `"shapes":["docker"]`, `"shapes":["docker","kairos"]`, 1)
+	base := map[string]tftypes.Value{"hostname": str("app"), "ssh_public_key": str("ssh-ed25519 AAAA me")}
+	with := func(k string, v tftypes.Value) map[string]tftypes.Value {
+		m := maps.Clone(base)
+		m[k] = v
+		return m
+	}
+
+	s := newSeedHarness(t, nil)
+	a := s.create(s.config(with("stack_ipv6", boolean(true))))
+	if d := errorsOf(a.Diagnostics); !strings.Contains(d, "does not name the capability stack-ipv6: stack_ipv6 needs a release built by Stowage 0.67.0 or later") {
+		t.Fatalf("an installer without the capability: %s", d)
+	}
+	if got := s.fake.ops(); slices.Contains(got, "install") {
+		t.Errorf("vm seed ran: %q", got)
+	}
+
+	s = newSeedHarness(t, nil)
+	s.fake.set("describe", reply{stdout: strings.Replace(kairos, `"shapes":`, `"capabilities":["ssh-allow","stack-ipv6"],"shapes":`, 1)})
+	if d := errorsOf(s.create(s.config(with("stack_ipv6", boolean(false)))).Diagnostics); d != "" {
+		t.Fatal(d)
+	}
+	if argv := s.fake.callsOf("install")[0].argv; !slices.Contains(argv, "--stack-ipv6=false") {
+		t.Errorf("vm seed's argv lacks --stack-ipv6=false: %q", argv)
+	}
+
+	s = newSeedHarness(t, nil)
+	if d := errorsOf(s.create(s.config(base)).Diagnostics); d != "" {
+		t.Fatal(d)
+	}
+	if argv := strings.Join(s.fake.callsOf("install")[0].argv, " "); strings.Contains(argv, "stack-ipv6") {
+		t.Errorf("a null stack_ipv6 gave a flag: %s", argv)
 	}
 }

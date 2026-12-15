@@ -606,3 +606,22 @@ func TestVMEvents(t *testing.T) {
 		t.Errorf("a failed run: %v", err)
 	}
 }
+
+// stack_ipv6 is given as --stack-ipv6=<v> when set, beside --ipv6, and not at all when null.
+func TestSeedArgsStackIPv6(t *testing.T) {
+	t.Parallel()
+	on, off := true, false
+	for _, c := range []struct {
+		a    SeedArgs
+		want []string
+	}{
+		{SeedArgs{StackIPv6: &on}, []string{"vm", "seed", "--json", "--stack-ipv6=true"}},
+		{SeedArgs{IPv6: true, StackIPv6: &off}, []string{"vm", "seed", "--json", "--ipv6", "--stack-ipv6=false"}},
+		{SeedArgs{IPv6: true}, []string{"vm", "seed", "--json", "--ipv6"}},
+	} {
+		args, _, err := c.a.argv()
+		if err != nil || !slices.Equal(args, c.want) {
+			t.Errorf("%+v: %q %v, want %q", c.a, args, err, c.want)
+		}
+	}
+}

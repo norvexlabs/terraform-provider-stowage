@@ -170,6 +170,9 @@ type Describe struct {
 	// StowageVersion is the Stowage release that built the installer ("" when its manifest
 	// records none).
 	StowageVersion string `json:"stowage_version"`
+	// Capabilities are what the installer offers, sorted names a reader tests rather than
+	// ordering versions (none from an installer made before Stowage 0.58.0).
+	Capabilities []string `json:"capabilities"`
 	// Registry is the prefix the release's images are pulled from when no mirror is given.
 	Registry string `json:"registry"`
 	// Routes are the front's routes, the names --ports takes; L4Routes the host ports no flag
