@@ -120,8 +120,10 @@ func TestTrueNASStopFails(t *testing.T) {
 	if e := errorsOf(d.Diagnostics); !strings.Contains(e, "the timeout, 50ms, ran out: stop the VM on TrueNAS, then run the apply or destroy again") || k.isNull(d.NewState) {
 		t.Errorf("a stop cut off: %s", e)
 	}
-	// Run again once the VM stopped meanwhile: done, nothing called again.
+	// Run again once the VM stopped meanwhile, with the default timeout (the 50ms one would bound
+	// the API's dial too, which a loaded machine exceeds): done, nothing called again.
 	s.Do(func() { s.VMs[7] = "STOPPED" })
+	state = k.planApply(nil, k.stopConfig(7, nil)).NewState
 	if d := k.apply(state, k.null(), tftypes.NewValue(k.typ, nil)); errorsOf(d.Diagnostics) != "" || !k.isNull(d.NewState) {
 		t.Errorf("a stop run again: %s", diagText(d.Diagnostics))
 	}
