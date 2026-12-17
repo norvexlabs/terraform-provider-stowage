@@ -3,6 +3,16 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
+## [0.21.0]
+
+### Changed
+
+- Every program the provider runs on a target is told it runs a pinned release
+  (`STOWAGE_PINNED=1`): a bootstrap script built by Stowage 0.73.0 or later runs the release
+  the provider pinned even when its channel has a later one, where a script run by hand refuses.
+  An earlier provider fails on such a release once its channel moves past it: upgrade the
+  provider first.
+
 ## [0.20.0] - 2026-12-15
 
 ### Added

@@ -370,6 +370,11 @@ esac
 	if err != nil || exit != 7 || string(out) != "--answers=K: \"v\"\n--given=g\n" {
 		t.Fatalf("run: %q %d %v", out, exit, err)
 	}
+	// The program runs the release the provider pinned: a bootstrap script is told so.
+	out, _, exit, err = d.Runner.Run(ctx, []string{"sh", "-c", RunScript, "sh", work, "", "sh", "-c", `echo "pinned=${STOWAGE_PINNED-unset}"`}, nil)
+	if err != nil || exit != 0 || string(out) != "pinned=1\n" {
+		t.Fatalf("pinned: %q %d %v", out, exit, err)
+	}
 	got, _ = os.ReadFile(log)
 	last := strings.Split(strings.TrimSpace(string(got)), "\n")
 	if _, err := os.Stat(filepath.Dir(last[len(last)-1])); !os.IsNotExist(err) {

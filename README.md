@@ -70,6 +70,8 @@ what waits for a proof is in [TODO.md](TODO.md). Not in a registry yet: [install
   VM seeded by `stowage_vm_seed` needs a release built by **Stowage 0.64.0 or later** (format 2:
   the typed `host_keys`, its P-384 key pinned); the 0.40.0
   values (`pull_login`, `acme_ca_root`, the seed's `size` and `firewall`) from Stowage 0.40.0.
+  Every program it runs on a target gets `STOWAGE_PINNED=1`, so a bootstrap script built by
+  Stowage 0.73.0 or later runs the pinned release even when its channel has a later one.
 
 ## Install
 

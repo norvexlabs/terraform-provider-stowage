@@ -137,7 +137,7 @@ __stowage_mirror
 	}
 	return `set -eu
 ` + pre + `cd -- "$1"
-` + head + `__stowage_old=$(umask)
+` + head + pinned + `__stowage_old=$(umask)
 umask 077
 __stowage_d=$(mktemp -d)
 trap 'rm -rf "$__stowage_d"' EXIT
@@ -154,6 +154,13 @@ __stowage_rc=0
 exit "$__stowage_rc"
 `
 }
+
+// pinned tells a bootstrap script the program runs that the provider chose its release (by
+// digest): the script runs it whatever its channel's latest release, which a script run by hand
+// first checks (Stowage 0.73.0 and later).
+const pinned = `STOWAGE_PINNED=1
+export STOWAGE_PINNED
+`
 
 // RunScript runs a program in work_dir with files given on standard input: a tar of the files
 // named, each passed as --<name> <path> after the program's arguments, in a private directory

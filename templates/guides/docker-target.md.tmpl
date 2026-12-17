@@ -8,7 +8,10 @@ description: |-
 # The Docker target
 
 Every remote command is one `sh -c` script with its values as positional arguments, quoted for
-the remote shell; nothing secret is ever an argument. On the machine running OpenTofu (no `host`)
+the remote shell; nothing secret is ever an argument. Each sets `STOWAGE_PINNED=1` for the program
+it runs: the bootstrap script runs the release the provider pinned by digest, whatever its
+channel's latest release (from Stowage 0.73.0, a script run without it refuses, exit 1, when its
+channel has a later release). On the machine running OpenTofu (no `host`)
 the installer runs with OpenTofu's environment but for the variables named as an input the
 installer declares (those it reads before an answers file), each left out of the program's
 environment before it starts — but those the run
