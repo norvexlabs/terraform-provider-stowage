@@ -51,3 +51,7 @@ finished item is deleted, not ticked.
    in OpenTofu — a replacement, or a run outside it, is the canonical way — so it stays the
    operator's verb unless asked for: an opt-in argument (`allow_wipe_to_cross = true`) would let
    the update run `reset-db --new-baseline --yes`, its plan naming the volumes it deletes.
+2. **An upgrade on a metered uplink** (Stowage 0.74.0, a release with `host.uplinks`): the VM refuses
+   it (exit 3, its message naming `--metered`), which an apply reports as any refusal. An opt-in
+   argument (`allow_metered = true`) would pass `--metered`; until then the operator upgrades over
+   SSH, or applies again once another uplink is in use.
