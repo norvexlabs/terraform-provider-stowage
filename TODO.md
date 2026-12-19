@@ -45,6 +45,11 @@ finished item is deleted, not ticked.
 4. **The app's reach of the backup settings** (Stowage 0.74.0): `backup.open` (`backup config
    --open`, `--close`; `open` in `backup config --json`), beside `locked`. From 0.74.0 an unlocked
    install leaves the app the schedule and the profile alone: `locked`'s description says so.
+5. **A machine made again without `unrecorded`** (Stowage 0.74.0): a backup carries a seal, which an
+   install made from the old one's `secrets export` (one holding `STOWAGE_BACKUP_KEY`) proves it by,
+   so `restore` needs no `unrecorded = true`. The argument stays, for an older release's backup or
+   export; its description, the two target guides ("its backups' digests went with it") and the
+   restore by hand's command (`restoreByHand`, always `--unrecorded` when made again) say so.
 
 ## Could
 
