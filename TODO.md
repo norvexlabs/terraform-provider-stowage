@@ -42,6 +42,9 @@ finished item is deleted, not ticked.
    `examples/guides/i3d-metal`, `stowage_vm_seed` with `platform = "metal-ipxe"`, its `netboot`
    files served at `base_url`, and the server made by `i3dnet/i3dnet` with `os.ipxe_script_url`
    set to `<base_url>/<script_name>`; written and applied once the account exists.
+4. **The app's reach of the backup settings** (Stowage 0.74.0): `backup.open` (`backup config
+   --open`, `--close`; `open` in `backup config --json`), beside `locked`. From 0.74.0 an unlocked
+   install leaves the app the schedule and the profile alone: `locked`'s description says so.
 
 ## Could
 
