@@ -55,3 +55,7 @@ finished item is deleted, not ticked.
    it (exit 3, its message naming `--metered`), which an apply reports as any refusal. An opt-in
    argument (`allow_metered = true`) would pass `--metered`; until then the operator upgrades over
    SSH, or applies again once another uplink is in use.
+3. **A VM with a LAN** (Stowage 0.74.0, a release with a `kind: bridge` role): `vm seed --json` names
+   the bridge a NIC is a port of (`interfaces[].bridge`). `stowage_vm_seed` would expose it beside
+   `attach`, so `terraform-stowage-vm`'s modules can refuse a port on another NIC's network (the VM
+   leases addresses there): today what `extra_nics` says is attached as given.
