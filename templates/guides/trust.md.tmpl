@@ -12,7 +12,8 @@ the registry cannot serve another file under it. What the digest cannot say is w
 project published it. The provider checks that as Stowage checks a release: a sigstore bundle
 referring to the image's digest (an OCI referrer, as `cosign sign --key` v3 writes it,
 `https://sigstore.dev/cosign/sign/v1` over that digest), signed by a trusted public key, with no
-transparency log. Never against the keys the fetched installer itself carries: whoever made it
+transparency log, or by the project's GitHub release workflow
+([below](#a-project-signing-with-its-github-workflow)). Never against the keys the fetched installer itself carries: whoever made it
 would choose them.
 
 | When | The installer must be signed by | Else |
@@ -37,8 +38,41 @@ provider "stowage" {
 }
 ```
 
-A value that is not a PEM public key is a configuration error naming its index
-(`public_keys[1] is not a PEM public key`).
+A value that is neither a PEM public key nor a workflow's identity is a configuration error naming
+its index (`public_keys[1] is not a PEM public key`, `public_keys[1] is not the identity of a release
+workflow`).
+
+### A project signing with its GitHub workflow
+
+A project built by Stowage 0.76.0 or later may sign with its GitHub Actions release workflow, no key
+kept (`cosign-keyless`). Its entry is that workflow's identity, as JSON — the release carries the same
+in `keys/github-workflow.json`:
+
+```terraform
+provider "stowage" {
+  public_keys = [jsonencode({
+    kind          = "github-workflow"
+    issuer        = "https://token.actions.githubusercontent.com"
+    repository    = "acme/notes"
+    repository_id = 123456789
+    owner_id      = 1234567
+    workflow      = "release.yml"
+    tag           = "v{v}"
+  })]
+}
+```
+
+Every field is required, and an unknown one refused. A signature counts when its certificate names
+that workflow of that repository (its numeric ids too: a repository made again under the name has
+others), run on a tag of the form by a push or by hand, on a runner GitHub hosts. It is checked
+offline, on the machine running OpenTofu: the certificate, its log of issue, the time of the signature
+and its entry in the public log, all carried by the signature, under the Sigstore root the provider
+carries. When Sigstore has changed its keys since, the release brings the update, taken only when
+signed from the root the provider carries on. A project that keeps a key beside the workflow has both
+in its release; one of the entries signing is enough.
+
+A provider before 0.22.0 cannot read an identity: it refuses it in `public_keys`, and refuses an
+upgrade over an install whose release carries one.
 
 ## The keys of the release installed
 

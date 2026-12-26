@@ -21,6 +21,7 @@ import (
 	"github.com/sigstore/sigstore/pkg/cryptoutils"
 
 	"github.com/norvexlabs/terraform-provider-stowage/internal/fetch"
+	"github.com/norvexlabs/terraform-provider-stowage/internal/identity"
 	"github.com/norvexlabs/terraform-provider-stowage/internal/installer"
 	"github.com/norvexlabs/terraform-provider-stowage/internal/target"
 )
@@ -286,6 +287,7 @@ func (p *stowageProvider) Schema(_ context.Context, _ provider.SchemaRequest, re
 				Optional:    true,
 				ElementType: types.StringType,
 				MarkdownDescription: "PEM public keys (`-----BEGIN PUBLIC KEY-----`, the keys a project signs its releases with, e.g. `file(\"release.pub\")`) every installer the provider fetches must be signed by one of: a sigstore bundle referring to the installer image's digest, as `cosign sign --key` writes it, checked with no transparency log — on this machine (the Kubernetes runs, `stowage_vm_seed`), and for a Docker target before the target pulls it (every platform's image of the index). " +
+					"For a project signing with its GitHub release workflow and no key (`cosign-keyless`, Stowage 0.76.0), an entry is that workflow's identity, as JSON (`jsonencode({kind = \"github-workflow\", …})`): its signatures are checked offline under Sigstore's root, which the provider carries. " +
 					"The release must then carry keys of its own (a release of a project that does not sign is refused). Left out, a first install trusts the installer's digest alone (a plan warning says so); an upgrade over an install is checked against the keys the release installed carries whatever this holds, and by the digest alone when that release carries none and this is left out. See the guide Trust.",
 			},
 		},
@@ -359,7 +361,7 @@ func (p *stowageProvider) Configure(ctx context.Context, req provider.ConfigureR
 }
 
 // publicKeys are public_keys by name (`public_keys[i]`), each refused (in diags) unless it is a
-// PEM public key; nil when none is given, or while unknown.
+// PEM public key or a release workflow's identity; nil when none is given, or while unknown.
 func publicKeys(ctx context.Context, l types.List, diags *diag.Diagnostics) map[string][]byte {
 	if !known(l) {
 		return nil
@@ -372,7 +374,13 @@ func publicKeys(ctx context.Context, l types.List, diags *diag.Diagnostics) map[
 			continue
 		}
 		at := path.Root("public_keys").AtListIndex(i)
-		if _, err := cryptoutils.UnmarshalPEMToPublicKey([]byte(p.ValueString())); err != nil {
+		if raw := []byte(p.ValueString()); identity.Is(raw) {
+			if _, err := identity.Parse(raw); err != nil {
+				diags.AddAttributeError(at, "public_keys holds no workflow identity",
+					fmt.Sprintf("public_keys[%d] is not the identity of a release workflow: %v. Give the object the project's publisher signs with (cosign-keyless), with jsonencode.", i, err))
+				continue
+			}
+		} else if _, err := cryptoutils.UnmarshalPEMToPublicKey(raw); err != nil {
 			diags.AddAttributeError(at, "public_keys holds no public key",
 				fmt.Sprintf("public_keys[%d] is not a PEM public key (-----BEGIN PUBLIC KEY-----): %v. Give the project's release key, e.g. file(\"release.pub\").", i, err))
 			continue

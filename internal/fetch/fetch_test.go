@@ -198,11 +198,21 @@ func (s *signer) signAs(t *testing.T, d name.Digest, predicate string, annotated
 			"signatures": []any{map[string]string{"sig": base64.StdEncoding.EncodeToString(sig)}},
 		},
 	})
+	ann := map[string]string{createdAnnotation: time.Now().UTC().Format(time.RFC3339), predicateAnnotation: predicate}
+	if !annotated {
+		ann = nil
+	}
+	attach(t, d, BundleType, b, ann)
+}
+
+// attach pushes data as a referrer of d, of artifact type typ, with the annotations ann.
+func attach(t *testing.T, d name.Digest, typ string, data []byte, ann map[string]string) {
+	t.Helper()
 	sh, err := remote.Head(d)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, layer := static.NewLayer([]byte("{}"), "application/vnd.oci.empty.v1+json"), static.NewLayer(b, BundleType)
+	cfg, layer := static.NewLayer([]byte("{}"), emptyMediaType), static.NewLayer(data, types.MediaType(typ))
 	desc := func(l v1.Layer) v1.Descriptor {
 		h, _ := l.Digest()
 		n, _ := l.Size()
@@ -214,13 +224,8 @@ func (s *signer) signAs(t *testing.T, d name.Digest, predicate string, annotated
 			t.Fatal(err)
 		}
 	}
-	m := v1.Manifest{SchemaVersion: 2, MediaType: types.OCIManifestSchema1, ArtifactType: BundleType, Config: desc(cfg), Layers: []v1.Descriptor{desc(layer)},
-		Subject:     &v1.Descriptor{MediaType: sh.MediaType, Digest: sh.Digest, Size: sh.Size},
-		Annotations: map[string]string{createdAnnotation: time.Now().UTC().Format(time.RFC3339), predicateAnnotation: predicate}}
-	if !annotated {
-		m.Annotations = nil
-	}
-	raw, _ := json.Marshal(m)
+	raw, _ := json.Marshal(v1.Manifest{SchemaVersion: 2, MediaType: types.OCIManifestSchema1, ArtifactType: typ, Config: desc(cfg), Layers: []v1.Descriptor{desc(layer)},
+		Subject: &v1.Descriptor{MediaType: sh.MediaType, Digest: sh.Digest, Size: sh.Size}, Annotations: ann})
 	mh, _, _ := v1.SHA256(bytes.NewReader(raw))
 	if err := remote.Put(d.Context().Digest(mh.String()), rawManifest(raw)); err != nil {
 		t.Fatal(err)

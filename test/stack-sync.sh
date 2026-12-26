@@ -3,7 +3,8 @@
 # (STOWAGE_DIR, default ../stowage): the machine objects internal/installer's tests read
 # (internal/installer/testdata/machine/*.json, each Stowage's internal/install/testdata/machine
 # file of that name), every Stowage machine file copied but those the provider never decodes
-# (unread, below). Prints PASS, or each difference and the copy that fixes it.
+# (unread, below); and what it trusts of a release workflow (the identity, the certificate policy, the
+# Sigstore root and the tests' own Sigstore), but for the package and module names. Prints PASS, or each difference and the copy that fixes it.
 set -eu
 cd "$(dirname "$0")/.."
 stowage=${STOWAGE_DIR:-../stowage}
@@ -25,7 +26,7 @@ for f in internal/installer/testdata/machine/*.json; do
 done
 # Stowage's machine objects the provider does not decode: a new one is copied and named in
 # internal/installer/machine_test.go, or listed here.
-unread="backup-list backup-status capabilities fetch health resolve resolve-after schema vm-ps vm-seed-disk-only vm-vsphere-power"
+unread="backup-list backup-status capabilities fetch health resolve resolve-after schema vm-lan vm-ps vm-seed-disk-only vm-uplinks vm-vsphere-power"
 for f in "$stowage"/internal/install/testdata/machine/*.json; do
 	n=$(basename "$f" .json)
 	case " $unread " in *" $n "*) continue ;; esac
@@ -44,5 +45,28 @@ for n in $unread; do
 		fail=1
 	fi
 done
+# The trust of a workflow: Stowage's files, the module's path and fetch's package name apart.
+port() {
+	sed -e 's#github.com/norvexlabs/stowage/internal/#github.com/norvexlabs/terraform-provider-stowage/internal/#' \
+		-e "s/^package sigverify\$/package $1/" "$2"
+}
+ported() {
+	if ! port "$1" "$stowage/$3" | cmp -s - "$2"; then
+		echo "stack-sync: $2 differs from Stowage's $3 (or is missing): sh test/stack-sync.sh --copy" >&2
+		fail=1
+	fi
+}
+if [ "${1-}" = --copy ]; then
+	port identity "$stowage/internal/identity/identity.go" >internal/identity/identity.go
+	port fetch "$stowage/internal/sigverify/policy.go" >internal/fetch/policy.go
+	port fetch "$stowage/internal/sigverify/root.go" >internal/fetch/root.go
+	port sigstoretest "$stowage/internal/testutil/sigstoretest/sigstore.go" >internal/sigstoretest/sigstore.go
+	cp "$stowage/internal/sigverify/sigstore/root.json" internal/fetch/sigstore/root.json
+fi
+ported identity internal/identity/identity.go internal/identity/identity.go
+ported fetch internal/fetch/policy.go internal/sigverify/policy.go
+ported fetch internal/fetch/root.go internal/sigverify/root.go
+ported sigstoretest internal/sigstoretest/sigstore.go internal/testutil/sigstoretest/sigstore.go
+same internal/fetch/sigstore/root.json "$stowage/internal/sigverify/sigstore/root.json"
 [ "$fail" = 0 ] || exit 1
 echo PASS

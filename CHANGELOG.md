@@ -3,6 +3,16 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
+## [0.22.0]
+
+### Added
+
+- `public_keys` takes the identity of the GitHub release workflow a project signs with
+  (`cosign-keyless`, Stowage 0.76.0), beside PEM public keys, and an upgrade over an install whose
+  release carries one is checked against it: offline, under the Sigstore root the provider carries
+  or a later one signed from it. Upgrade the provider before a project drops its key for its
+  workflow: an earlier provider refuses such a release.
+
 ## [0.21.0] - 2026-12-17
 
 ### Changed

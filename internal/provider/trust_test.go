@@ -67,11 +67,16 @@ func configureDiags(t *testing.T, config map[string]tftypes.Value) []*tfprotov6.
 	return resp.Diagnostics
 }
 
-// public_keys holds PEM public keys alone, each refused by its index.
-func TestPublicKeysArePEMPublicKeys(t *testing.T) {
+// public_keys holds PEM public keys and release workflows' identities alone, each refused by its index.
+func TestPublicKeysArePublicKeysOrIdentities(t *testing.T) {
 	t.Parallel()
-	if d := configureDiags(t, map[string]tftypes.Value{"public_keys": strList(publicKeyPEM(t))}); len(d) != 0 {
-		t.Fatalf("a public key refused: %s", diagText(d))
+	const id = `{"kind":"github-workflow","issuer":"https://token.actions.githubusercontent.com","repository":"acme/hello","repository_id":101,"owner_id":7,"workflow":"release.yml","tag":"v{v}"}`
+	if d := configureDiags(t, map[string]tftypes.Value{"public_keys": strList(publicKeyPEM(t), id)}); len(d) != 0 {
+		t.Fatalf("a public key and an identity refused: %s", diagText(d))
+	}
+	bad := configureDiags(t, map[string]tftypes.Value{"public_keys": strList(id, strings.Replace(id, `"owner_id":7,`, "", 1))})
+	if got := errorsOf(bad); !strings.Contains(got, "public_keys[1] is not the identity of a release workflow") {
+		t.Fatalf("got %q", got)
 	}
 	d := configureDiags(t, map[string]tftypes.Value{"public_keys": strList(publicKeyPEM(t), "-----BEGIN CERTIFICATE-----\nnope\n-----END CERTIFICATE-----\n")})
 	if got := errorsOf(d); !strings.Contains(got, "public_keys[1] is not a PEM public key") {
