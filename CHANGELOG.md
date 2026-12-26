@@ -13,6 +13,12 @@ follow [SemVer](https://semver.org/).
   or a later one signed from it. Upgrade the provider before a project drops its key for its
   workflow: an earlier provider refuses such a release.
 
+### Fixed
+
+- A destroy's plan says whether the VM can be made again, on a VM on Stowage 0.76.0 or later: an
+  earlier VM's own installer has no such command, so the plan always said `Whether this VM can be
+  made again is not known`.
+
 ## [0.21.0] - 2026-12-17
 
 ### Changed

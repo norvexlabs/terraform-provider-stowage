@@ -437,7 +437,7 @@ func (v VM) NetworkRoles(ctx context.Context) ([]NICRole, error) {
 // DiskSet asks the VM's installer whether the registry holds a disk set a VM of its release boots
 // on platform: `sudo -n <short>-stow vm seed --json --disk-only --platform P [--registry R]`, the
 // release's own check (`vm create` makes a VM from that set), reading no machine setting, its
-// output discarded. nil: it holds one; a *RefusedError: it holds none, as the installer says;
+// output discarded; a VM before Stowage 0.76.0 has no such command. nil: it holds one; a *RefusedError: it holds none, as the installer says;
 // another error: not known.
 func (v VM) DiskSet(ctx context.Context, platform, registry string) error {
 	ctl, err := v.ctl()
