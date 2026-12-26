@@ -34,6 +34,14 @@ gpgv --keyring ./release.gpg terraform-provider-stowage_${v}_SHA256SUMS.sig terr
 sha256sum --check --ignore-missing terraform-provider-stowage_${v}_SHA256SUMS
 ```
 
+From 0.22.1 on, each zip also has a build provenance attestation, which names the commit and the
+workflow run that built it. Check it with the GitHub CLI (2.68 or later):
+
+```sh
+gh attestation verify terraform-provider-stowage_${v}_<os>_<arch>.zip --repo norvexlabs/terraform-provider-stowage \
+  --signer-workflow norvexlabs/terraform-provider-stowage/.github/workflows/release.yml --source-ref refs/tags/v${v}
+```
+
 Each binary keeps its symbol table and is refused at release when govulncheck finds a known
 vulnerable function linked in it.
 

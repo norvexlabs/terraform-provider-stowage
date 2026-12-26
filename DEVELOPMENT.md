@@ -148,7 +148,8 @@ repository secrets, so a workflow run on a branch cannot read them.
      the release key, its passphrase from `PASSPHRASE`.
 
    The job then verifies the signature with `keys/norvexlabs-gpg-public.asc`, the manifest's and
-   every zip's checksum, checks again that the tag still names its commit, and publishes the draft.
+   every zip's checksum, attests each zip's build provenance (a public repository's; checked as
+   [SECURITY.md](SECURITY.md) says), checks again that the tag still names its commit, and publishes the draft.
    The release is made by `github-actions` with the workflow's `GITHUB_TOKEN`; nothing is
    published as a person.
 

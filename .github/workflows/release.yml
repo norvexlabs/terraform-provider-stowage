@@ -54,6 +54,8 @@ jobs:
     environment: release
     permissions:
       contents: write     # the release and its assets
+      id-token: write     # the signing identity of the build provenance
+      attestations: write # the build provenance
     env:
       # The release key (README.md, Release); keys/norvexlabs-gpg-public.asc is its public half.
       GPG_FINGERPRINT: 686D3351040F9F4463D9D3AC0C705E9BAA4F4981
@@ -140,6 +142,15 @@ jobs:
           set -- dist/terraform-provider-stowage_"${v}"_*.zip
           [ "$zips" -gt 0 ] && [ "$zips" = "$#" ] || { echo "$sums lists $zips zips, dist holds others"; exit 1; }
           (cd dist && sha256sum --check --strict --ignore-missing "${sums#dist/}")
+      # Before anything is attested: an attestation is permanent, and a moved tag's files are not released.
+      - name: the tag is still this commit, before the attestation
+        run: bash "$RUNNER_TEMP/tag-is-this-commit.sh"
+      # Each zip's build provenance: which commit and workflow run built it, signed keyless. GitHub's attestations need a
+      # public repository (or Enterprise): a private one skips them.
+      - if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.zip
       - name: publish
         run: |
           bash "$RUNNER_TEMP/tag-is-this-commit.sh"

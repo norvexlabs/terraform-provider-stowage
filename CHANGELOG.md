@@ -3,6 +3,13 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
+## [0.22.1]
+
+### Added
+
+- Each zip has a build provenance attestation on GitHub, which names the commit and the workflow run
+  that built it: `gh attestation verify`, as SECURITY.md says. The GPG signature is unchanged.
+
 ## [0.22.0] - 2026-12-26
 
 ### Added

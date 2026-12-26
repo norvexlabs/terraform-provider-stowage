@@ -134,7 +134,7 @@ says go for it** — never on your own.
    and snapshot release (`make release-check`); its publish job (environment `release`, which alone holds the secrets
    `GPG_PRIVATE_KEY` and `PASSPHRASE` and admits only `v*` tags) refuses a tag moved since the run
    started, signs with the release key, verifies the signature against
-   `keys/norvexlabs-gpg-public.asc` and publishes the draft as `github-actions`. A failed run is
+   `keys/norvexlabs-gpg-public.asc`, attests each zip's build provenance and publishes the draft as `github-actions`. A failed run is
    fixed on `main`, the tag moved to the fix (`git tag -f`, `git push -f origin vx.y.z`) while the
    release is still a draft or absent; a published release is never changed (a new version fixes
    it).
