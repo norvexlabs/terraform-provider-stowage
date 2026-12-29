@@ -39,7 +39,7 @@ const seedTimeout = 10 * time.Minute
 
 var diskType = map[string]attr.Type{"format": types.StringType, "image": types.StringType, "os_gib": types.Int64Type, "image_gib": types.Int64Type, "disk_gib": types.Int64Type, "cloud_image": types.StringType}
 
-var nicType = map[string]attr.Type{"mac": types.StringType, "attach": types.StringType, "primary": types.BoolType}
+var nicType = map[string]attr.Type{"mac": types.StringType, "attach": types.StringType, "primary": types.BoolType, "bridge": types.StringType}
 
 var diskFileType = map[string]attr.Type{"path": types.StringType, "format": types.StringType, "sha256": types.StringType, "image_gib": types.Int64Type, "disk_gib": types.Int64Type}
 
@@ -229,7 +229,7 @@ func (r *seedResource) Schema(ctx context.Context, _ resource.SchemaRequest, res
 			"await_tls": schema.BoolAttribute{Computed: true, MarkdownDescription: "The VM's first install waits for a `byo` certificate (`tls = \"byo\"`): given over SSH by `stowage_vm_install`'s `given_wo`, or, with `await_secrets`, in the secrets export.",
 				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()}},
 			"nics": schema.MapAttribute{Computed: true, ElementType: types.ObjectType{AttrTypes: nicType},
-				MarkdownDescription: "The NICs the VM is made with, by role (the release's `host.interfaces`, as `interfaces` gives them): `mac`, the MAC its cloud-config names it by — given (`mac=`), else, on a hypervisor with several roles, generated at random (locally administered), each seed its own (state keeps it); null for a release's one role given no MAC (the VM names it by its original name and pins that name to the NIC's MAC at its first boot: give that NIC the platform's MAC, or one of the root's), and on a cloud, which gives its NICs their MACs —, `attach`, the network it attaches to (`attach=`; null: the primary's), and `primary`. " +
+				MarkdownDescription: "The NICs the VM is made with, by role (the release's `host.interfaces`, as `interfaces` gives them): `mac`, the MAC its cloud-config names it by — given (`mac=`), else, on a hypervisor with several roles, generated at random (locally administered), each seed its own (state keeps it); null for a release's one role given no MAC (the VM names it by its original name and pins that name to the NIC's MAC at its first boot: give that NIC the platform's MAC, or one of the root's), and on a cloud, which gives its NICs their MACs —, `attach`, the network it attaches to (`attach=`; null: the primary's, or for a LAN's port a network of its own the root chooses), `primary`, and `bridge`, the LAN (the release's `kind: bridge` role) the NIC is a port of: attach it to no other NIC's network, as the VM leases addresses there; null for a NIC of no LAN, from an installer made before Stowage 0.74.0, and on a seed this provider made before 0.23.0 (a seed is generated once: nothing reads it again). " +
 					"Give each NIC of the VM's resource its `mac`: a NIC of another MAC is not named, and the VM's network does not come up as the release expects. Empty when the release declares no NIC: the VM's one NIC keeps the kernel's name, its MAC the platform's or the root's; null from an installer made before Stowage 0.38.0, which names none (with a warning: give each NIC's `mac=` in `interfaces`).",
 				PlanModifiers: []planmodifier.Map{mapplanmodifier.UseStateForUnknown()}},
 			"waiting": schema.ListAttribute{Computed: true, ElementType: types.StringType,
@@ -394,14 +394,17 @@ func (r *seedResource) Create(ctx context.Context, req resource.CreateRequest, r
 	} else {
 		nics := map[string]attr.Value{}
 		for _, i := range *seed.Interfaces {
-			mac, attach := types.StringNull(), types.StringNull()
+			mac, attach, bridge := types.StringNull(), types.StringNull(), types.StringNull()
 			if i.MAC != "" {
 				mac = types.StringValue(i.MAC)
 			}
 			if i.Attach != "" {
 				attach = types.StringValue(i.Attach)
 			}
-			nics[i.Role] = types.ObjectValueMust(nicType, map[string]attr.Value{"mac": mac, "attach": attach, "primary": types.BoolValue(i.Primary)})
+			if i.Bridge != "" {
+				bridge = types.StringValue(i.Bridge)
+			}
+			nics[i.Role] = types.ObjectValueMust(nicType, map[string]attr.Value{"mac": mac, "attach": attach, "primary": types.BoolValue(i.Primary), "bridge": bridge})
 		}
 		m.NICs = types.MapValueMust(types.ObjectType{AttrTypes: nicType}, nics)
 	}

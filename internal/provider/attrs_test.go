@@ -55,10 +55,10 @@ func TestShapeSchemas(t *testing.T) {
 		}
 	}
 	has("docker", "installer", "host", "work_dir", "known_hosts_line", "tls", "acme_ca", "acme_ca_root", "registry_login_wo", "kit_wo", "kit_code_wo", "kit_wo_version", "delete_data", "version", "short_name")
-	hasNot("docker", "docker", "vm", "kubernetes", "namespace", "interfaces", "platform")
+	hasNot("docker", "allow_metered", "docker", "vm", "kubernetes", "namespace", "interfaces", "platform")
 	has("kubernetes", "installer", "namespace", "release", "values", "image_pull_login", "registry_login_wo", "kit_wo", "kit_wo_version", "delete_data")
-	hasNot("kubernetes", "tls", "domains", "ports", "address", "secrets_wo", "acme_ca", "host")
-	has("vm", "host", "user", "version", "short_name", "channel", "host_key_line", "seed_boot_id", "platform", "interfaces", "acme_ca", "registry_login_wo", "kit_wo", "kit_wo_version")
+	hasNot("kubernetes", "allow_metered", "tls", "domains", "ports", "address", "secrets_wo", "acme_ca", "host")
+	has("vm", "allow_metered", "host", "user", "version", "short_name", "channel", "host_key_line", "seed_boot_id", "platform", "interfaces", "acme_ca", "registry_login_wo", "kit_wo", "kit_wo_version")
 	hasNot("vm", "installer", "delete_data", "address", "work_dir", "vm")
 	for kind, o := range h.outers {
 		for _, a := range o.schema.Block.Attributes {

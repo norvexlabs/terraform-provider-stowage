@@ -286,13 +286,15 @@ func TestSeedNICs(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		json, warn string
-		want       map[string][3]string // role → mac, attach, primary ("" null)
+		want       map[string][4]string // role → mac, attach, primary, bridge ("" null)
 		null       bool
 	}{
 		"two NICs": {json: `,"interfaces":[{"role":"edge","mac":"02:00:00:00:00:0b","attach":"br1"},{"role":"uplink","mac":"02:00:00:00:00:0a","primary":true}]`,
-			want: map[string][3]string{"edge": {"02:00:00:00:00:0b", "br1", "false"}, "uplink": {"02:00:00:00:00:0a", "", "true"}}},
-		"one NIC":          {json: `,"interfaces":[{"role":"uplink","primary":true}]`, want: map[string][3]string{"uplink": {"", "", "true"}}},
-		"none declared":    {json: `,"interfaces":[]`, want: map[string][3]string{}},
+			want: map[string][4]string{"edge": {"02:00:00:00:00:0b", "br1", "false"}, "uplink": {"02:00:00:00:00:0a", "", "true"}}},
+		"a LAN's port": {json: `,"interfaces":[{"role":"port1","mac":"02:00:00:00:00:0b","attach":"br1","bridge":"lan"},{"role":"port2","mac":"02:00:00:00:00:0c","bridge":"lan"},{"role":"uplink","mac":"02:00:00:00:00:0a","primary":true}]`,
+			want: map[string][4]string{"port1": {"02:00:00:00:00:0b", "br1", "false", "lan"}, "port2": {"02:00:00:00:00:0c", "", "false", "lan"}, "uplink": {"02:00:00:00:00:0a", "", "true"}}},
+		"one NIC":          {json: `,"interfaces":[{"role":"uplink","primary":true}]`, want: map[string][4]string{"uplink": {"", "", "true"}}},
+		"none declared":    {json: `,"interfaces":[]`, want: map[string][4]string{}},
 		"an old installer": {warn: "The seed names no NIC", null: true},
 	} {
 		s := newSeedHarness(t, nil)
@@ -320,7 +322,7 @@ func TestSeedNICs(t *testing.T) {
 			_ = m[role].As(&o)
 			var primary bool
 			_ = o["primary"].As(&primary)
-			for i, k := range []string{"mac", "attach"} {
+			for i, k := range map[int]string{0: "mac", 1: "attach", 3: "bridge"} {
 				if (w[i] == "") != o[k].IsNull() || (w[i] != "" && asString(t, o[k]) != w[i]) {
 					t.Errorf("%s: %s.%s %v", name, role, k, o[k])
 				}
@@ -804,5 +806,28 @@ func TestSeedStackIPv6(t *testing.T) {
 	}
 	if argv := strings.Join(s.fake.callsOf("install")[0].argv, " "); strings.Contains(argv, "stack-ipv6") {
 		t.Errorf("a null stack_ipv6 gave a flag: %s", argv)
+	}
+}
+
+// A seed an earlier provider made says no bridge: null, and no change is planned.
+func TestSeedNICsOnAnEarlierState(t *testing.T) {
+	t.Parallel()
+	s := newSeedHarness(t, nil)
+	s.fake.set("install", reply{stdout: strings.TrimSuffix(seedJSON, "}") + `,"interfaces":[{"role":"uplink","primary":true}]}`})
+	config := s.config(nil)
+	a := s.create(config)
+	if d := errorsOf(a.Diagnostics); d != "" {
+		t.Fatal(d)
+	}
+	old := s.upgraded("stowage_vm_seed", s.styp, a.NewState, func(m map[string]any) {
+		delete(m["nics"].(map[string]any)["uplink"].(map[string]any), "bridge")
+	})
+	if !s.same(old, a.NewState) {
+		t.Fatalf("an earlier state reads %v", s.attrs(old)["nics"])
+	}
+	cfg := s.dv(s.styp, config)
+	p, err := s.srv.PlanResourceChange(context.Background(), &tfprotov6.PlanResourceChangeRequest{TypeName: "stowage_vm_seed", PriorState: old, ProposedNewState: old, Config: &cfg})
+	if err != nil || errorsOf(p.Diagnostics) != "" || len(p.RequiresReplace) != 0 || !s.same(p.PlannedState, old) {
+		t.Fatalf("an earlier state plans a change: %v %s %v", err, errorsOf(p.Diagnostics), p.RequiresReplace)
 	}
 }

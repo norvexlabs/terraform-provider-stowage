@@ -169,12 +169,13 @@ func (r *installResource) vmPlanDryRun(ctx context.Context, plan, state *install
 		if noInputs {
 			added = installer.Change{}
 		}
-		_, err := p.v.DryRunUpgrade(ctx, v, added)
+		metered := plan.VM.AllowMetered.ValueBool()
+		_, err := p.v.DryRunUpgrade(ctx, v, added, metered)
 		if errors.Is(err, installer.ErrNoUpgradeInputs) || errors.Is(err, installer.ErrNoDryRun) {
 			noInputs = true
 		}
 		if errors.Is(err, installer.ErrNoUpgradeInputs) {
-			_, err = p.v.DryRunUpgrade(ctx, v, installer.Change{})
+			_, err = p.v.DryRunUpgrade(ctx, v, installer.Change{}, metered)
 		}
 		if noInputs {
 			rest = p.later

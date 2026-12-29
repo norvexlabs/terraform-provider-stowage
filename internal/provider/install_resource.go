@@ -320,6 +320,7 @@ func (r *installResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 		if !resp.Diagnostics.HasError() {
 			planBackupCreate(&cfg, &resp.Diagnostics)
 			r.planPullLogin(&plan, nil, &resp.Diagnostics)
+			defer r.planOpenCreate(ctx, &plan, &cfg, &resp.Diagnostics) // last: a plan refused fetches nothing
 			if plan.VM == nil {
 				digestTrustWarning(r.data, &resp.Diagnostics) // the VM's installer is its seed's
 			} else if powerOff(plan.VM) {
@@ -410,6 +411,7 @@ func (r *installResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("backup"), plan.Backup)...)
 	}
 	// Last: a plan another check refuses never reaches the target.
+	r.planCapabilities(ctx, req, &plan, &state, configBackup, &resp.Diagnostics)
 	r.planDryRun(ctx, req, &plan, &state, &resp.Diagnostics)
 	unknowns := []string{}
 	switch {
@@ -676,6 +678,9 @@ func (r *installResource) Create(ctx context.Context, req resource.CreateRequest
 	desc := r.fetchDescribe(ctx, d, m.Installer.ValueString(), nil, &resp.Diagnostics)
 	if desc == nil {
 		return
+	}
+	if r.wo.openGiven {
+		refuseOpen(&resp.Diagnostics, desc, nothingInstalled)
 	}
 	refuseSecretInputs(&resp.Diagnostics, in.Inputs, desc)
 	createRotations(ctx, resp.Private, m.SecretRotations, desc, installer.ShapeDocker, &resp.Diagnostics)

@@ -86,15 +86,15 @@ func TestVMVerbs(t *testing.T) {
 		t.Errorf("status: %v %q", err, r.argv)
 	}
 	r.stdout = `{"format":1,"result":"done","release":{"version":"1.1.0","revision":1}}`
-	if _, err := v.Upgrade(ctx, "1.2.0", Change{}); err != nil || !slices.Equal(r.argv, []string{"sudo", "-n", "notes-stow", "upgrade", "--version", "1.2.0", "--yes", "--json"}) {
+	if _, err := v.Upgrade(ctx, "1.2.0", Change{}, false); err != nil || !slices.Equal(r.argv, []string{"sudo", "-n", "notes-stow", "upgrade", "--version", "1.2.0", "--yes", "--json"}) {
 		t.Errorf("upgrade: %v %q", err, r.argv)
 	}
 	// The inputs and secret inputs the release adds, in an answers file on standard input, never
 	// on the command line; the dry run gives them the same way.
 	added := Change{Inputs: map[string]string{"SMTP_HOST": "mail"}, SecretInputs: map[string]string{"SMTP_PASSWORD": "s3cret"}, Domains: map[string]string{"web": "x"}}
 	for name, run := range map[string]func() (*Result, error){
-		"upgrade": func() (*Result, error) { return v.Upgrade(ctx, "1.2.0", added) },
-		"dry run": func() (*Result, error) { return v.DryRunUpgrade(ctx, "1.2.0", added) },
+		"upgrade": func() (*Result, error) { return v.Upgrade(ctx, "1.2.0", added, false) },
+		"dry run": func() (*Result, error) { return v.DryRunUpgrade(ctx, "1.2.0", added, false) },
 	} {
 		_, err := run()
 		answers := untar(t, r.stdin)["answers"]
@@ -126,16 +126,34 @@ func TestVMVerbs(t *testing.T) {
 	// An installer whose upgrade takes no input (an OS built before Stowage 0.43.0).
 	r.stdout, r.stderr, r.exit = "", "Error: unknown flag: --answers\n", 1
 	for name, run := range map[string]func() (*Result, error){
-		"upgrade": func() (*Result, error) { return v.Upgrade(ctx, "1.2.0", added) },
-		"dry run": func() (*Result, error) { return v.DryRunUpgrade(ctx, "1.2.0", added) },
+		"upgrade": func() (*Result, error) { return v.Upgrade(ctx, "1.2.0", added, false) },
+		"dry run": func() (*Result, error) { return v.DryRunUpgrade(ctx, "1.2.0", added, false) },
 	} {
 		if _, err := run(); !errors.Is(err, ErrNoUpgradeInputs) {
 			t.Errorf("%s on an older installer: %v", name, err)
 		}
 	}
+	// metered passes --metered, on the upgrade and its dry run; an installer that does not know it
+	// (an OS built before Stowage 0.74.0) is ErrNoMetered, never run without it.
+	for name, c := range map[string]struct {
+		run  func() (*Result, error)
+		argv []string
+	}{
+		"upgrade": {func() (*Result, error) { return v.Upgrade(ctx, "1.2.0", Change{}, true) }, []string{"sudo", "-n", "notes-stow", "upgrade", "--version", "1.2.0", "--metered", "--yes", "--json"}},
+		"dry run": {func() (*Result, error) { return v.DryRunUpgrade(ctx, "1.2.0", Change{}, true) }, []string{"sudo", "-n", "notes-stow", "upgrade", "--version", "1.2.0", "--metered", "--dry-run", "--json"}},
+	} {
+		r.stdout, r.stderr, r.exit = `{"format":1,"result":"done","release":{"version":"1.1.0","revision":1}}`, "", 0
+		if _, err := c.run(); err != nil || !slices.Equal(r.argv, c.argv) {
+			t.Errorf("%s, metered: %v %q", name, err, r.argv)
+		}
+		r.stdout, r.stderr, r.exit = "", "Error: unknown flag: --metered\n", 1
+		if _, err := c.run(); !errors.Is(err, ErrNoMetered) || !strings.Contains(err.Error(), "allow_metered needs an OS built by Stowage 0.77.0 or later") {
+			t.Errorf("%s, metered, on an older installer: %v", name, err)
+		}
+	}
 	// A run log naming a flag that begins with one of them is no refusal of it.
 	r.stdout, r.stderr, r.exit = `{"format":1,"result":"nothing"}`, "a hook: unknown flag: --answers-file\n", 1
-	if _, err := v.Upgrade(ctx, "1.2.0", added); errors.Is(err, ErrNoUpgradeInputs) {
+	if _, err := v.Upgrade(ctx, "1.2.0", added, false); errors.Is(err, ErrNoUpgradeInputs) {
 		t.Errorf("--answers-file taken for --answers: %v", err)
 	}
 	r.stdout, r.stderr, r.exit = `{"format":1,"result":"done","release":{"version":"1.1.0","revision":1}}`, "", 0
@@ -143,19 +161,19 @@ func TestVMVerbs(t *testing.T) {
 		t.Errorf("rollback: %v %q", err, r.argv)
 	}
 	for _, bad := range []string{"", "-x", "1 2"} {
-		if _, err := v.Upgrade(ctx, bad, Change{}); err == nil {
+		if _, err := v.Upgrade(ctx, bad, Change{}, false); err == nil {
 			t.Errorf("upgrade --version %q is taken", bad)
 		}
 	}
 	// ssh's own failure with no result: the reboot may have cut it.
 	r.stdout, r.stderr, r.exit = "", "Connection closed by remote host", 255
-	if _, err := v.Upgrade(ctx, "1.2.0", Change{}); !errors.Is(err, ErrCut) {
+	if _, err := v.Upgrade(ctx, "1.2.0", Change{}, false); !errors.Is(err, ErrCut) {
 		t.Errorf("a cut upgrade: %v", err)
 	}
 	// A refusal stays one.
 	r.stdout, r.exit = `{"format":1,"result":"nothing","refused":{"reason":"older","fix":"none"}}`, 3
 	var refused *RefusedError
-	if _, err := v.Upgrade(ctx, "0.9.0", Change{}); !errors.As(err, &refused) {
+	if _, err := v.Upgrade(ctx, "0.9.0", Change{}, false); !errors.As(err, &refused) {
 		t.Errorf("a refused upgrade: %v", err)
 	}
 	if _, err := (VM{Runner: r, Short: "../x"}).Status(ctx); err == nil || !strings.Contains(err.Error(), "short_name") {

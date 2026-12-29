@@ -78,6 +78,8 @@ type Data struct {
 	Kubernetes *k8sConnModel
 	// Poll is how often a create reads an install still installing.
 	Poll time.Duration
+	// PlanTimeout bounds what a plan reads for the capabilities it checks; 0 is planDryRunTimeout.
+	PlanTimeout time.Duration
 	// TempDir holds each run's private directory on this machine when there is no cache (runDir),
 	// and a Kubernetes run's kubeconfig and working directory always (k8sRun); "" is the system's.
 	TempDir string

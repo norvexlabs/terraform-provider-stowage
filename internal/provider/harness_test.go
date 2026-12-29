@@ -2,9 +2,11 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
@@ -993,4 +995,79 @@ func elems(v tftypes.Value) int {
 		}
 	}
 	return -1
+}
+
+// jsonOf is v as a state file's JSON holds it.
+func jsonOf(t *testing.T, v tftypes.Value) any {
+	t.Helper()
+	if v.IsNull() {
+		return nil
+	}
+	fail := func(err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	switch ty := v.Type(); {
+	case ty.Is(tftypes.String):
+		var s string
+		fail(v.As(&s))
+		return s
+	case ty.Is(tftypes.Bool):
+		var b bool
+		fail(v.As(&b))
+		return b
+	case ty.Is(tftypes.Number):
+		n := new(big.Float)
+		fail(v.As(n))
+		i, _ := n.Int64()
+		return i
+	case ty.Is(tftypes.Object{}), ty.Is(tftypes.Map{}):
+		var m map[string]tftypes.Value
+		fail(v.As(&m))
+		out := map[string]any{}
+		for k, e := range m {
+			out[k] = jsonOf(t, e)
+		}
+		return out
+	default:
+		var l []tftypes.Value
+		fail(v.As(&l))
+		out := make([]any, 0, len(l))
+		for _, e := range l {
+			out = append(out, jsonOf(t, e))
+		}
+		return out
+	}
+}
+
+// upgraded is state, of the resource type name, as the provider reads the file of one an earlier
+// provider wrote: its JSON without what cut takes out.
+func (h *harness) upgraded(name string, typ tftypes.Type, state *tfprotov6.DynamicValue, cut func(map[string]any)) *tfprotov6.DynamicValue {
+	h.t.Helper()
+	v, err := state.Unmarshal(typ)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	m := jsonOf(h.t, v).(map[string]any)
+	cut(m)
+	raw, err := json.Marshal(m)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	resp, err := h.srv.UpgradeResourceState(context.Background(), &tfprotov6.UpgradeResourceStateRequest{TypeName: name, RawState: &tfprotov6.RawState{JSON: raw}})
+	if err != nil || errorsOf(resp.Diagnostics) != "" {
+		h.t.Fatalf("an earlier state: %v %s", err, errorsOf(resp.Diagnostics))
+	}
+	return resp.UpgradedState
+}
+
+// earlier is upgraded for an install state of kind, given and returned as the model's, with its
+// private state.
+func (h *harness) earlier(kind string, state *tfprotov6.DynamicValue, cut func(map[string]any)) *tfprotov6.DynamicValue {
+	h.t.Helper()
+	o := h.outers[kind]
+	out := h.inDV(kind, h.upgraded(o.name, o.typ, h.outDV(kind, state), cut))
+	h.keepPrivate(out, h.privateOf(state))
+	return out
 }

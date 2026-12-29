@@ -132,7 +132,8 @@ argument.
 - **Plan, with `plan_dry_run`**: a plan changing `version` reads `status --json` and chooses the
   step as the update does (its errors — `a rollback needs allow_rollback`, `a rollback goes alone` —
   at plan), then runs `sudo -n <short>-stow upgrade --version <version> --dry-run --json` (given the
-  inputs and secret inputs only the new release declares, as the upgrade is: step 4), or
+  inputs and secret inputs only the new release declares, and `--metered` with `allow_metered`, as
+  the upgrade is: step 4), or
   `rollback --dry-run --json`, over SSH under the connection state accepts: the host daemon runs
   every check the verb runs before its job (the release confirmed, the boot judged, no job running,
   no system written that no boot ran yet, and for an upgrade the checks its boot would refuse) and
@@ -213,7 +214,18 @@ argument.
      an answers file on standard input (`--answers`, a private temporary directory on the VM),
      never on its command line, as the new release may declare secret an input given in
      `inputs` — which the VM's host daemon checks as the boot into it takes them and stages for
-     that boot; it ends as it schedules the VM's reboot (an ssh cut with no result, exit 255, is
+     that boot. With `allow_metered = true` it is given `--metered`: a VM of a release with
+     `host.uplinks` otherwise refuses an upgrade while the uplink in use is metered (exit 3, its
+     message naming `--metered`), before anything is transferred. The OS the VM runs must name the
+     capability `upgrade-metered` (built by Stowage 0.77.0 or later): the plan of an upgrade reads
+     it over SSH and refuses `allow_metered` otherwise (`allow_metered needs a newer OS`); a VM it
+     cannot read is a warning, and an OS that does not know the flag then refuses the upgrade
+     before anything changes. Take `allow_metered` out for that upgrade: an OS built before Stowage
+     0.74.0 refuses none for its uplink; one built by 0.74.0 to 0.76.1 is upgraded over another
+     uplink, or on the VM (`sudo <short>-stow upgrade --version V --metered`), then refreshed. A
+     replacement asked for with a new `version` (`tofu apply -replace`, `replace_triggered_by`) is
+     planned by OpenTofu as this upgrade first, and refused as it is though nothing is upgraded:
+     take `allow_metered` out for that apply, and give it back after. The upgrade ends as it schedules the VM's reboot (an ssh cut with no result, exit 255, is
      taken as that reboot beginning). An upgrade that takes no input (the VM's OS or the new
      release built with Stowage before 0.43.0: no `takes_inputs`, or an `<short>-stow` refusing
      `--answers` as unknown) runs without them (an `updates` that fails or refuses is an error,
@@ -386,7 +398,7 @@ A lost VM is made again in one apply from its `secrets export` and a backup:
 - **`backup`** declares the install's backup settings: `destination` with
   `backup_rclone_config_wo` (the rclone config, write-only), or `keep_local` (the backups kept on
   the host, which a tool reaching it over SSH pulls; Stowage 0.47.0 or later), with `recipients`,
-  and `retention_days`, `schedule`, `profile` and `locked` (left out, the install's). A create
+  and `retention_days`, `schedule`, `profile`, `locked` and `open` (left out, the install's; `open` needs a release built by Stowage 0.77.0 or later, whose installer names the capability `backup-open`: another is refused at plan, `backup.open needs a newer release`, when the plan keeps the VM's release. A plan that cannot read the installer that will set it — a create's, an upgrade's from an OS that does not name it, a rollback's, a VM that does not answer — is a warning, `Whether the release takes backup.open is not checked yet`: a create then checks it before it installs, nothing installed when it is refused, and an update's `backup config` is refused by an installer that does not know the flag, after the release change, the settings kept as they were. The plan waits at most 10 minutes for an installer or a host that does not answer, then warns so. With a restore an earlier create left pending, the installer the install runs now sets them, before a release change: a replacement asked for (`-replace`) is then refused by it too, so take `open` out for that apply). A create
   sets them after the install, and an update whenever they or `backup_rclone_config_wo_version`
   change, after the release's steps and before the rotations: `sudo -n <short>-stow backup config … --json` over SSH, the flags given and the
   rclone config a file on standard input. A refresh reads them back (`backup config --json`): one
@@ -417,8 +429,8 @@ A lost VM is made again in one apply from its `secrets export` and a backup:
   secrets export`, a warning) — and is run again with the configuration's settings; a first install that
   wrote no install yet (`installed` null, failed or not) is given the export again; an install a restore that was cut or failed left half
   restored (`volumes_split`) is refused, naming the restore by hand that finishes it (`sudo <short>-stow
-  restore <restore.object> --unrecorded --yes --identity -` over SSH, the identity on standard
-  input — `--unrecorded`, as an install made again holds no records of the old machine's backups;
+  restore <restore.object> [--unrecorded] --yes --identity -` over SSH, the identity on standard
+  input — `--unrecorded` with `restore.unrecorded`, or for a backup no seal proves (below);
   without `restore`, OBJECT the cut restore's, the first line of
   `/usr/local/<name>/.stowage-volumes-split`); an installed VM given a new install's secrets file
   (no `export: true`) is refused (`The VM holds an install of its own`: if an earlier apply's
@@ -432,12 +444,15 @@ A lost VM is made again in one apply from its `secrets export` and a backup:
   secrets_wo`), with one that reads as a secrets file without `export: true` (`secrets_wo is no
   secrets export`: a new install's, or an export an installer built with Stowage 0.48.0 or earlier
   wrote: add the line `export: true` for an installer built with 0.49.0 or later), with an empty one, or without `restore_identity_wo`. The old install's records of
-  its backups' digests went with it: a backup it took needs `unrecorded = true`. The create's
+  its backups' digests went with it. From Stowage 0.74.0 a backup carries a seal, which proves it
+  to an install made from an export that holds `STOWAGE_BACKUP_KEY`: `restore` then needs no
+  `unrecorded`. A backup taken by an earlier release, or an export without that key, needs
+  `unrecorded = true`, which loads the backup unchecked. The create's
   timeout (`timeouts.create`) bounds the install and the restore together: raise it for a large
   backup.
 - **A step that fails** in the create is a warning, not an error (an error would taint the
   install, whose replacement is a destroy): the install is recorded, the steps left are kept in
-  the resource's private state, and the next plan shows an update (`status` unknown; with the settings pending, the `backup` attributes the install fills — `retention_days`, `schedule`, `profile`, `locked` — unknown when the configuration leaves them out) that runs
+  the resource's private state, and the next plan shows an update (`status` unknown; with the settings pending, the `backup` attributes the install fills — `retention_days`, `schedule`, `profile`, `locked`, `open` — unknown when the configuration leaves them out) that runs
   them again — the settings, then the restore — with the configuration's values then, so a wrong
   `object` or identity is fixed in between (`restore_identity_wo` missing then is refused at
   plan). The restore again passes the same check right before it: one cut short may have

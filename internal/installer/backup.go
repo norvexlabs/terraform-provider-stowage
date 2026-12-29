@@ -13,6 +13,14 @@ import (
 // KeepLocalMinStowage is the first Stowage release whose `backup config` takes --keep-local.
 const KeepLocalMinStowage = "0.47.0"
 
+// CapBackupOpen is the capability of an installer whose `backup config` takes --open and --close
+// and says open; BackupOpenMinStowage is the first Stowage release that names it (the flags are
+// Stowage 0.74.0's: an installer from before it refuses them as unknown).
+const (
+	CapBackupOpen        = "backup-open"
+	BackupOpenMinStowage = "0.77.0"
+)
+
 // BackupSettings is `backup config --json`: the install's backup settings, the rclone config's
 // credentials never among them.
 type BackupSettings struct {
@@ -28,6 +36,9 @@ type BackupSettings struct {
 	Profile          string   `json:"profile"`
 	KeepLocal        int      `json:"keep_local"`
 	Locked           bool     `json:"locked"`
+	// Open: the app socket may change the destination, the recipients and the retention too; nil
+	// from an installer made before Stowage 0.74.0, which does not say it.
+	Open *bool `json:"open"`
 }
 
 // RcloneConfigHeld reports whether the settings hold an rclone config the backups run with.
@@ -48,6 +59,8 @@ type BackupConfig struct {
 	Schedule      *string
 	Profile       *string
 	Lock          *bool
+	// Open is --open or --close, which an installer made before Stowage 0.74.0 refuses.
+	Open *bool
 }
 
 // backupConfigArgs is `backup config … --json` for c, and the files it reads.
@@ -78,6 +91,13 @@ func backupConfigArgs(c BackupConfig) ([]string, map[string]string) {
 			args = append(args, "--unlock")
 		}
 	}
+	if c.Open != nil {
+		if *c.Open {
+			args = append(args, "--open")
+		} else {
+			args = append(args, "--close")
+		}
+	}
 	var files map[string]string
 	if c.RcloneConfig != "" {
 		files = map[string]string{"rclone-config": c.RcloneConfig}
@@ -105,7 +125,8 @@ func parseBackupSettings(b []byte) (*BackupSettings, error) {
 }
 
 // backupOutcome is a backup config's settings, or its failure: a refusal (exit 3), a flag the
-// installer does not know (--keep-local before KeepLocalMinStowage), or another failure.
+// installer does not know (--keep-local before KeepLocalMinStowage, --open and --close before
+// Stowage 0.74.0), or another failure.
 func backupOutcome(stdout, stderr []byte, exit int) (*BackupSettings, error) {
 	const verb = "backup config"
 	if exit == 0 {
@@ -114,6 +135,10 @@ func backupOutcome(stdout, stderr []byte, exit int) (*BackupSettings, error) {
 	if unknownFlag(stderr, exit, "--keep-local") {
 		return nil, &FailedError{Verb: verb, Exit: exit, Stderr: tail(stderr),
 			Cause: fmt.Errorf("the installer keeps no backup on the host: keep_local needs Stowage %s or later", KeepLocalMinStowage)}
+	}
+	if unknownFlag(stderr, exit, "--open", "--close") {
+		return nil, &FailedError{Verb: verb, Exit: exit, Stderr: tail(stderr),
+			Cause: fmt.Errorf("the installer does not say what the app may change of the backup settings: backup.open needs a release built by Stowage %s or later; take open out of backup, or move to such a release first", BackupOpenMinStowage)}
 	}
 	return nil, plainOutcome(verb, stderr, exit)
 }

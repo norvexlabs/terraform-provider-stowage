@@ -17,14 +17,17 @@ import (
 	"github.com/norvexlabs/terraform-provider-stowage/internal/installer"
 )
 
-// writeOnly are the write-only values a create or an update sends, read from the configuration
-// at its start (installResource.wo): never in a model, so never in state.
+// writeOnly are the write-only values a create or an update sends, and what else only the
+// configuration tells, read from it at the start (installResource.wo): never in a model, so never in
+// state.
 type writeOnly struct {
 	login    string // registry_login_wo
 	kit      string // kit_wo
 	kitCode  string // kit_code_wo
 	rclone   string // backup_rclone_config_wo
 	identity string // restore_identity_wo
+	// openGiven: the configuration gives backup.open, which the plan holds as computed otherwise.
+	openGiven bool
 }
 
 // readWriteOnly reads them from cfg.
@@ -35,7 +38,9 @@ func readWriteOnly(ctx context.Context, cfg tfsdk.Config, diags *diag.Diagnostic
 	var rclone, identity types.String
 	diags.Append(cfg.GetAttribute(ctx, path.Root("backup_rclone_config_wo"), &rclone)...)
 	diags.Append(cfg.GetAttribute(ctx, path.Root("restore_identity_wo"), &identity)...)
-	return writeOnly{login: login.ValueString(), kit: kit, kitCode: code, rclone: rclone.ValueString(), identity: identity.ValueString()}
+	var backup types.Object
+	diags.Append(cfg.GetAttribute(ctx, path.Root("backup"), &backup)...)
+	return writeOnly{openGiven: openIn(backup), login: login.ValueString(), kit: kit, kitCode: code, rclone: rclone.ValueString(), identity: identity.ValueString()}
 }
 
 // loginChanged says whether an update sends registry_login_wo: its version changed (an imported

@@ -133,7 +133,8 @@ Optional:
 
 - `destination` (String) Where backups go: a remote of the rclone config and a path, `remote:path` (`--destination`). Give it or `keep_local`.
 - `keep_local` (Number) Keep the profile's N latest backups on the host rather than send them to a destination (`--keep-local`, which drops the destination and its rclone config): a tool reaching the host over SSH pulls them (`backup export`). Give it or `destination`. Needs Stowage 0.47.0 or later.
-- `locked` (Boolean) The app socket may not change the settings (`--lock`, `--unlock`); the operator still does. Left out, the install's.
+- `locked` (Boolean) The app socket may change none of the settings (`true`, `--lock`), whatever `open` says; the operator still does. `false` (`--unlock`) takes the lock off: from Stowage 0.74.0 the app then changes the schedule and the profile alone (with `keep_local`, the profile alone), unless `open`; before, every setting but the rclone config and `keep_local`. Left out, the install's.
+- `open` (Boolean) The app socket may change the destination, the recipients and the retention too — what can lose the backups or hand them to another — (`true`, `--open`), or not (`false`, `--close`, an install's own default); `locked` leaves it none of them whatever this says. Given to the installer only when the configuration gives it; left out, the install's. Needs a release built by Stowage 0.77.0 or later, whose installer names the capability `backup-open`: another is refused at plan where the plan reads the installer (else a warning, and the apply refuses it). Null when the install does not say it (before Stowage 0.74.0).
 - `profile` (String) The profile a scheduled backup takes (`--profile`). Left out, the install's (the release's default profile unless set).
 - `retention_days` (Number) Delete a profile's backups older than this after each backup; 0 keeps them all (`--retention-days`). Left out, the install's.
 - `schedule` (String) When the scheduled backup runs, a systemd calendar event (`--schedule`). Left out, the install's.
@@ -148,7 +149,7 @@ Required:
 
 Optional:
 
-- `unrecorded` (Boolean) Load a backup this install recorded no digest of (`--unrecorded`): the records of a machine made again went with the old one. A backup whose digest differs from its record is refused whatever this says.
+- `unrecorded` (Boolean) Load, unchecked, a backup nothing proves to this install (`--unrecorded`): it recorded no digest of it, as the records of a machine made again went with the old one, and no seal proves it. From Stowage 0.74.0 a backup carries a seal, which proves it to an install made from an export that holds `STOWAGE_BACKUP_KEY`: leave this out then. Needed for a backup an earlier release took, or an export without that key. A backup that differs from its record or its seal is refused whatever this says.
 
 
 <a id="nestedblock--timeouts"></a>

@@ -195,7 +195,7 @@ A lost host's install is made again in one apply from its `secrets export` and a
 - **`backup`** declares the install's backup settings: `destination` with
   `backup_rclone_config_wo` (the rclone config, write-only), or `keep_local` (the backups kept on
   the host, which a tool reaching it over SSH pulls; Stowage 0.47.0 or later), with `recipients`,
-  and `retention_days`, `schedule`, `profile` and `locked` (left out, the install's). A create
+  and `retention_days`, `schedule`, `profile`, `locked` and `open` (left out, the install's; `open` needs a release built by Stowage 0.77.0 or later, whose installer names the capability `backup-open`: another is refused at plan, `backup.open needs a newer release`. The plan of a create, or of a change of `installer`, reads the release's installer on this machine, the host not reached; any other plan that sets the settings reads the one the install keeps, on the host. One it cannot read is a warning, `Whether the release takes backup.open is not checked yet`: a create then checks it before it installs, and an update's `backup config` is refused by an installer that does not know the flag, the settings kept as they were. The plan waits at most 10 minutes for an installer or a host that does not answer, then warns so. With a restore an earlier create left pending, the installer the install runs now sets them, before a release change: a replacement asked for (`-replace`) is then refused by it too, so take `open` out for that apply). A create
   sets them after the install, and an update whenever they or `backup_rclone_config_wo_version`
   change, after the release's steps and before the rotations: `<short>-stow backup config … --json --dir ./<name>`, the flags given and the
   rclone config a file on standard input. A refresh reads them back (`backup config --json`): one
@@ -223,12 +223,15 @@ A lost host's install is made again in one apply from its `secrets export` and a
   secrets_wo`), with one that reads as a secrets file without `export: true` (`secrets_wo is no
   secrets export`: a new install's, or an export an installer built with Stowage 0.48.0 or earlier
   wrote: add the line `export: true` for an installer built with 0.49.0 or later), with an empty one, or without `restore_identity_wo`. The old install's records of
-  its backups' digests went with it: a backup it took needs `unrecorded = true`. The create's
+  its backups' digests went with it. From Stowage 0.74.0 a backup carries a seal, which proves it
+  to an install made from an export that holds `STOWAGE_BACKUP_KEY`: `restore` then needs no
+  `unrecorded`. A backup taken by an earlier release, or an export without that key, needs
+  `unrecorded = true`, which loads the backup unchecked. The create's
   timeout (`timeouts.create`) bounds the install and the restore together: raise it for a large
   backup.
 - **A step that fails** in the create is a warning, not an error (an error would taint the
   install, whose replacement is a destroy): the install is recorded, the steps left are kept in
-  the resource's private state, and the next plan shows an update (`status` unknown; with the settings pending, the `backup` attributes the install fills — `retention_days`, `schedule`, `profile`, `locked` — unknown when the configuration leaves them out) that runs
+  the resource's private state, and the next plan shows an update (`status` unknown; with the settings pending, the `backup` attributes the install fills — `retention_days`, `schedule`, `profile`, `locked`, `open` — unknown when the configuration leaves them out) that runs
   them again — the settings, then the restore — with the configuration's values then, so a wrong
   `object` or identity is fixed in between (`restore_identity_wo` missing then is refused at
   plan). The restore again passes the same check right before it: one cut short may have

@@ -72,6 +72,10 @@ does to a plan, an apply and the state, and the Stowage release each field it re
   `size` and `firewall` are null, and its one linux/amd64 image is taken on linux/amd64 alone.
 - **Stowage 0.58.0 or later**: `vm seed --json` adds `capabilities`, which `stowage_vm_seed`
   gives as it is (null before: an installer that gives no `capabilities` key tells nothing).
+- **Stowage 0.77.0 or later**: `describe --json` `capabilities` names `backup-open` (`backup config`
+  takes `--open` and `--close`), which `backup.open` needs, and `upgrade-metered` (a VM's `upgrade`
+  takes `--metered`), which `allow_metered` needs: a plan refuses them of an installer that does not
+  name them, one built by 0.74.0 to 0.76.1, which has the flags, included.
 - **Stowage 0.53.0 or later**: `vm seed --json` on `--platform metal-ipxe` (with `--device`,
   `--base-url` and `--network boot`) adds `netboot` (`base_url`, `script_name`, `boot_script`,
   `config_url`, `user_data_name`, `kernel_name`, `initrd_name`, `rootfs_name`, with a CA

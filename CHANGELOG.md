@@ -3,6 +3,37 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
+## [0.23.0]
+
+### Added
+
+- `backup.open`, on Docker and the VM: the app may change the backups' destination, recipients and
+  retention too (`true`), or not (`false`). Left out, the install's is kept, and a refresh reads it.
+  It needs a release built by Stowage 0.77.0 or later (its installer names the capability
+  `backup-open`): the plan refuses another, or warns when it cannot read the installer (a VM's
+  create or upgrade); a create then refuses it before it installs.
+- `allow_metered` on `stowage_vm_install`: `true` lets an upgrade, and a plan's dry run of it, run
+  while the VM's uplink in use is metered, which the VM otherwise refuses. It needs an OS built by
+  Stowage 0.77.0 or later (it names the capability `upgrade-metered`): the plan of an upgrade refuses
+  it on another.
+- `stowage_vm_seed.nics` names the LAN a NIC is a port of (`bridge`), so a root can keep it off
+  another NIC's network; null for any other NIC. A root's `tofu test` that mocks `nics` with
+  roles adds `bridge = null` to each.
+
+### Changed
+
+- The restore by hand a message names no longer always says `--unrecorded` for an install made
+  again: from Stowage 0.74.0 a backup's seal proves it when the export holds `STOWAGE_BACKUP_KEY`,
+  and the message says when the flag is still needed. `restore.unrecorded` stays, for an earlier
+  release's backup or export.
+
+### Fixed
+
+- Backup settings an apply could not set: the message says that an install which had none runs no
+  backup until they are set.
+- `backup.locked` says what the app may change: none of the settings while locked; unlocked, from
+  Stowage 0.74.0, the schedule and the profile alone, unless `backup.open`.
+
 ## [0.22.1] - 2026-12-29
 
 ### Added

@@ -75,11 +75,16 @@ func vmAttributes() map[string]schema.Attribute {
 			"Changing the sources from an address the old ones refuse cannot reach the VM: add the new address beside the old, apply, then take the old out (the VM guide). On an OS built by Stowage before " + installer.SSHAllowMinStowage + " (no `<short>-stow ssh-allow`), SSH keeps the seed's sources: a warning, `ssh_allow` recorded as configured, and set by the apply whose `version` leaves that release.",
 		Validators: []validator.Set{setvalidator.SizeAtLeast(1), setvalidator.ValueStringsAre(maskedCIDR{})},
 	}
+	vm["allow_metered"] = schema.BoolAttribute{
+		Optional: true,
+		MarkdownDescription: "`true`: an upgrade (a change of `version`), and `plan_dry_run`'s dry run of it, runs though the VM's uplink in use is metered (`upgrade --metered`), which a VM of a release with `host.uplinks` otherwise refuses, its message naming `--metered`. Left out or `false`, the flag is not given. " +
+			"The OS the VM runs must name the capability `" + installer.CapUpgradeMetered + "` (built by Stowage " + installer.MeteredMinStowage + " or later): the plan of an upgrade is refused otherwise; a plan without one refuses nothing. A replacement asked for with a new `version` (`-replace`, `replace_triggered_by`) is planned as an upgrade first and refused too: take `allow_metered` out for that apply. Changed alone, it is recorded and nothing runs on the VM.",
+	}
 	vm["power"] = schema.StringAttribute{
 		Optional: true,
 		MarkdownDescription: "Whether the VM is meant to run: `on` (left out) or `off`, the value the root gives the VM's own power resource. " +
 			"While state holds `off`, nothing reaches the VM: a refresh keeps state as it is (a stopped VM answers no SSH), and an apply records the change without running anything on it. " +
-			"A change of `power` goes alone: a plan that also changes what the VM applies (the release, `inputs`, `tls`, `domains`, `ports`, `acme_ca`, `acme_ca_root`, `interfaces`, `ssh_allow`, `backup`, `backup_rclone_config_wo_version`, `secret_rotations`, a `secret_inputs_wo_version` or `registry_login_wo_version`) is refused, and so is any such change while the VM is off; anything else (`deletion_protection`, `allow_rollback`, `plan_dry_run`, `timeouts`, `platform`, the connection, and `ssh_allow`, `backup` or a key of `secret_rotations` taken out) may change with it. " +
+			"A change of `power` goes alone: a plan that also changes what the VM applies (the release, `inputs`, `tls`, `domains`, `ports`, `acme_ca`, `acme_ca_root`, `interfaces`, `ssh_allow`, `backup`, `backup_rclone_config_wo_version`, `secret_rotations`, a `secret_inputs_wo_version` or `registry_login_wo_version`) is refused, and so is any such change while the VM is off; anything else (`deletion_protection`, `allow_rollback`, `allow_metered`, `plan_dry_run`, `timeouts`, `platform`, the connection, and `ssh_allow`, `backup` or a key of `secret_rotations` taken out) may change with it. " +
 			"Powering off is refused while a step an earlier apply could not finish is pending (NICs to attach, SSH's sources, the backup settings, a restore): apply again while the VM runs first. " +
 			"A create, and an imported state's first apply, refuse `off`: they read the VM (a create's plan where it is not known yet passes, and its apply refuses `off`). An update's plan where it is not known yet may power off: it is refused beside such a change and while a step is pending; its apply, power then off, runs nothing on the VM; an imported state's first plan leaves it to the apply's. A destroy's plan while `off` does not ask the VM whether it can be made again, with a warning. Powering on runs nothing on the VM either: the next refresh reads it once it answers.",
 		Validators: []validator.String{stringvalidator.OneOf("on", "off")},
@@ -522,6 +527,9 @@ func (r *installResource) createVM(ctx context.Context, req resource.CreateReque
 		resp.Diagnostics.AddAttributeError(path.Root("vm").AtName("version"), "version is not the VM's release",
 			fmt.Sprintf("The VM's OS carries %s %s (its seed's version), and a create installs that release: set version = %q (stowage_vm_seed's version), apply, then change version to upgrade.", desc.Name, desc.Release.Version, desc.Release.Version))
 		return
+	}
+	if r.wo.openGiven {
+		refuseOpen(&resp.Diagnostics, desc, nothingInstalled)
 	}
 	refuseSecretInputs(&resp.Diagnostics, stringMap(ctx, m.Inputs, &resp.Diagnostics), desc)
 	createRotations(ctx, resp.Private, m.SecretRotations, desc, installer.ShapeVM, &resp.Diagnostics)
@@ -1189,6 +1197,7 @@ func (u *vmUpdate) release(ctx context.Context, final, was *installModel, st *in
 		res, err = u.v.Rollback(ctx)
 	} else {
 		added := installer.Change{Inputs: later.Inputs, SecretInputs: later.SecretInputs}
+		metered := final.VM.AllowMetered.ValueBool()
 		if len(added.Inputs)+len(added.SecretInputs) > 0 {
 			takes, err := u.v.TakesInputs(ctx, desired)
 			if err != nil {
@@ -1199,10 +1208,10 @@ func (u *vmUpdate) release(ctx context.Context, final, was *installModel, st *in
 				added = installer.Change{}
 			}
 		}
-		res, err = u.v.Upgrade(ctx, desired, added)
+		res, err = u.v.Upgrade(ctx, desired, added, metered)
 		if errors.Is(err, installer.ErrNoUpgradeInputs) {
 			added = installer.Change{}
-			res, err = u.v.Upgrade(ctx, desired, added)
+			res, err = u.v.Upgrade(ctx, desired, added, metered)
 		}
 		if len(added.Inputs)+len(added.SecretInputs) > 0 {
 			later.Inputs, later.SecretInputs = nil, nil // the upgrade gave them

@@ -94,6 +94,7 @@ type vmModel struct {
 	Interfaces     types.Map    `tfsdk:"interfaces"`
 	SSHAllow       types.Set    `tfsdk:"ssh_allow"`
 	Power          types.String `tfsdk:"power"`
+	AllowMetered   types.Bool   `tfsdk:"allow_metered"`
 }
 
 func sshAttributes(hostDesc string) map[string]schema.Attribute {

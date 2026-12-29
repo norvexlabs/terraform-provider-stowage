@@ -41,14 +41,6 @@ finished item is deleted, not ticked.
    `examples/guides/i3d-metal`, `stowage_vm_seed` with `platform = "metal-ipxe"`, its `netboot`
    files served at `base_url`, and the server made by `i3dnet/i3dnet` with `os.ipxe_script_url`
    set to `<base_url>/<script_name>`; written and applied once the account exists.
-4. **The app's reach of the backup settings** (Stowage 0.74.0): `backup.open` (`backup config
-   --open`, `--close`; `open` in `backup config --json`), beside `locked`. From 0.74.0 an unlocked
-   install leaves the app the schedule and the profile alone: `locked`'s description says so.
-5. **A machine made again without `unrecorded`** (Stowage 0.74.0): a backup carries a seal, which an
-   install made from the old one's `secrets export` (one holding `STOWAGE_BACKUP_KEY`) proves it by,
-   so `restore` needs no `unrecorded = true`. The argument stays, for an older release's backup or
-   export; its description, the two target guides ("its backups' digests went with it") and the
-   restore by hand's command (`restoreByHand`, always `--unrecorded` when made again) say so.
 
 ## Could
 
@@ -58,11 +50,3 @@ finished item is deleted, not ticked.
    in OpenTofu — a replacement, or a run outside it, is the canonical way — so it stays the
    operator's verb unless asked for: an opt-in argument (`allow_wipe_to_cross = true`) would let
    the update run `reset-db --new-baseline --yes`, its plan naming the volumes it deletes.
-2. **An upgrade on a metered uplink** (Stowage 0.74.0, a release with `host.uplinks`): the VM refuses
-   it (exit 3, its message naming `--metered`), which an apply reports as any refusal. An opt-in
-   argument (`allow_metered = true`) would pass `--metered`; until then the operator upgrades over
-   SSH, or applies again once another uplink is in use.
-3. **A VM with a LAN** (Stowage 0.74.0, a release with a `kind: bridge` role): `vm seed --json` names
-   the bridge a NIC is a port of (`interfaces[].bridge`). `stowage_vm_seed` would expose it beside
-   `attach`, so `terraform-stowage-vm`'s modules can refuse a port on another NIC's network (the VM
-   leases addresses there): today what `extra_nics` says is attached as given.

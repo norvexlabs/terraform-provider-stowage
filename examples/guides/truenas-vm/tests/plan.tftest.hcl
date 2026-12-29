@@ -82,8 +82,8 @@ run "macs_by_role" {
       disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
       nics = {
-        uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }
-        edge   = { mac = "02:00:00:00:00:0b", attach = "br1", primary = false }
+        uplink = { mac = "02:00:00:00:00:0a", attach = null, bridge = null, primary = true }
+        edge   = { mac = "02:00:00:00:00:0b", attach = "br1", bridge = null, primary = false }
       }
     }
   }
@@ -106,8 +106,8 @@ run "roles_missing" {
       disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
       nics = {
-        uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }
-        edge   = { mac = "02:00:00:00:00:0b", attach = null, primary = false }
+        uplink = { mac = "02:00:00:00:00:0a", attach = null, bridge = null, primary = true }
+        edge   = { mac = "02:00:00:00:00:0b", attach = null, bridge = null, primary = false }
       }
     }
   }
@@ -155,7 +155,7 @@ run "the_seeds_mac" {
       disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
       disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
-      nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true } }
+      nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, bridge = null, primary = true } }
       size = {
         cpus       = { min = 1, recommended = 2 }
         memory_mib = { min = 1024, recommended = 4096 }
@@ -184,7 +184,7 @@ run "a_primary_without_a_mac" {
       disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
       disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
-      nics             = { uplink = { mac = null, attach = null, primary = true } }
+      nics             = { uplink = { mac = null, attach = null, bridge = null, primary = true } }
       size = {
         cpus       = { min = 1, recommended = 2 }
         memory_mib = { min = 1024, recommended = 4096 }
@@ -215,7 +215,7 @@ run "a_secondary_without_a_mac" {
       disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
       disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
-      nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }, edge = { mac = null, attach = null, primary = false } }
+      nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, bridge = null, primary = true }, edge = { mac = null, attach = null, bridge = null, primary = false } }
       size = {
         cpus       = { min = 1, recommended = 2 }
         memory_mib = { min = 1024, recommended = 4096 }
@@ -244,7 +244,7 @@ run "a_role_the_seed_does_not_name" {
       disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
       disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
-      nics             = { uplink = { mac = null, attach = null, primary = true } }
+      nics             = { uplink = { mac = null, attach = null, bridge = null, primary = true } }
       size = {
         cpus       = { min = 1, recommended = 2 }
         memory_mib = { min = 1024, recommended = 4096 }
@@ -274,7 +274,7 @@ run "two_nics_share_a_mac" {
       disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
       disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
-      nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }, edge = { mac = "02:00:00:00:00:0b", attach = null, primary = false } }
+      nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, bridge = null, primary = true }, edge = { mac = "02:00:00:00:00:0b", attach = null, bridge = null, primary = false } }
       size = {
         cpus       = { min = 1, recommended = 2 }
         memory_mib = { min = 1024, recommended = 4096 }
@@ -303,7 +303,7 @@ run "each_nic_its_own_mac" {
       disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
       disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
-      nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }, edge = { mac = "02:00:00:00:00:0b", attach = null, primary = false } }
+      nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, bridge = null, primary = true }, edge = { mac = "02:00:00:00:00:0b", attach = null, bridge = null, primary = false } }
       size = {
         cpus       = { min = 1, recommended = 2 }
         memory_mib = { min = 1024, recommended = 4096 }
@@ -332,7 +332,7 @@ run "nic_macs" {
       disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
       disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
-      nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }, edge = { mac = "02:00:00:00:00:1b", attach = null, primary = false } }
+      nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, bridge = null, primary = true }, edge = { mac = "02:00:00:00:00:1b", attach = null, bridge = null, primary = false } }
       size = {
         cpus       = { min = 1, recommended = 2 }
         memory_mib = { min = 1024, recommended = 4096 }
@@ -367,7 +367,7 @@ run "nic_macs_of_the_primary" {
       disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
       disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
-      nics             = { uplink = { mac = null, attach = null, primary = true } }
+      nics             = { uplink = { mac = null, attach = null, bridge = null, primary = true } }
       size = {
         cpus       = { min = 1, recommended = 2 }
         memory_mib = { min = 1024, recommended = 4096 }
@@ -399,7 +399,7 @@ run "nic_macs_not_the_seeds" {
       disk             = { truenas = { format = "qcow2", image = "r/notes-disk@sha256:ab", os_gib = 23, image_gib = 23, disk_gib = 43, cloud_image = null } }
       disk_file        = { path = "/d/n.qcow2", format = "qcow2", sha256 = "ab00000000000000000000000000000000000000000000000000000000000000", image_gib = 23, disk_gib = 43 }
       app_gib          = 20
-      nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, primary = true }, edge = { mac = "02:00:00:00:00:0b", attach = null, primary = false } }
+      nics             = { uplink = { mac = "02:00:00:00:00:0a", attach = null, bridge = null, primary = true }, edge = { mac = "02:00:00:00:00:0b", attach = null, bridge = null, primary = false } }
       size = {
         cpus       = { min = 1, recommended = 2 }
         memory_mib = { min = 1024, recommended = 4096 }

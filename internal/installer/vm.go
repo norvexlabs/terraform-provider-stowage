@@ -497,22 +497,24 @@ var ErrCut = errors.New("the connection ended before the result")
 
 // Upgrade runs `sudo -n <short>-stow upgrade --version version --yes --json`, given added — the
 // inputs and secret inputs the release adds, in an answers file on standard input —
-// which the VM stages for the boot into it. The job ends as it schedules the reboot, so the
-// result's release is the one installed before it. An installer that takes no input on upgrade
-// is ErrNoUpgradeInputs.
-func (v VM) Upgrade(ctx context.Context, version string, added Change) (*Result, error) {
-	args, files, err := upgradeArgs(version, added, "--yes", "--json")
+// which the VM stages for the boot into it — and with metered, --metered: it runs though the uplink
+// in use is metered (ErrNoMetered from an installer that does not know it). The job ends as it
+// schedules the reboot, so the result's release is the one installed before it. An installer that
+// takes no input on upgrade is ErrNoUpgradeInputs.
+func (v VM) Upgrade(ctx context.Context, version string, added Change, metered bool) (*Result, error) {
+	args, files, err := upgradeArgs(version, added, metered, "--yes", "--json")
 	if err != nil {
 		return nil, err
 	}
 	return v.rebooting(ctx, "upgrade", files, args...)
 }
 
-// upgradeArgs are `upgrade --version version`, then extra, then added's inputs and secret inputs,
+// upgradeArgs are `upgrade --version version`, with metered --metered (the first flag an installer
+// may not know, so the one it names), then extra, then added's inputs and secret inputs,
 // all in an answers file (in files), never on the command line: the release adding them may
 // declare secret an input given in inputs, which the provider can tell only once it runs. Anything
 // else added holds is no upgrade's.
-func upgradeArgs(version string, added Change, extra ...string) ([]string, map[string]string, error) {
+func upgradeArgs(version string, added Change, metered bool, extra ...string) ([]string, map[string]string, error) {
 	if err := versionArg(version); err != nil {
 		return nil, nil, err
 	}
@@ -526,12 +528,28 @@ func upgradeArgs(version string, added Change, extra ...string) ([]string, map[s
 		all = map[string]string{}
 	}
 	maps.Copy(all, added.Inputs)
-	return changeArgs(Change{SecretInputs: all}, append([]string{"upgrade", "--version", version}, extra...)...)
+	args := []string{"upgrade", "--version", version}
+	if metered {
+		args = append(args, "--metered")
+	}
+	return changeArgs(Change{SecretInputs: all}, append(args, extra...)...)
 }
 
 // ErrNoUpgradeInputs is a VM's `<short>-stow` whose upgrade takes no input: one of an OS built
 // with Stowage before 0.43.0, whose boot gives the release's added inputs nothing.
 var ErrNoUpgradeInputs = errors.New("the VM's installer gives an upgrade no input (an OS built with Stowage before 0.43.0)")
+
+// CapUpgradeMetered is the capability of a VM's installer whose upgrade takes --metered;
+// MeteredMinStowage is the first Stowage release that names it (the flag is Stowage 0.74.0's: an
+// OS from before it refuses the flag as unknown).
+const (
+	CapUpgradeMetered = "upgrade-metered"
+	MeteredMinStowage = "0.77.0"
+)
+
+// ErrNoMetered is a VM's `<short>-stow` whose upgrade does not know --metered: one of an OS built
+// with Stowage before 0.74.0, which refuses no upgrade for its uplink.
+var ErrNoMetered = fmt.Errorf("the VM's installer has no upgrade --metered: allow_metered needs an OS built by Stowage %s or later; take allow_metered out for this upgrade, which such an OS never refuses for its uplink", MeteredMinStowage)
 
 // unknownFlag says whether a run refused one of flags as unknown: a line of its standard error
 // ends with pflag's refusal of that flag ("unknown flag: --x"), never a flag it begins.
@@ -558,10 +576,10 @@ func versionArg(version string) error {
 }
 
 // DryRunUpgrade runs `sudo -n <short>-stow upgrade --version version --dry-run --json`, given
-// added as Upgrade gives it: every check the upgrade runs before its job, nothing asked, nothing
-// changed.
-func (v VM) DryRunUpgrade(ctx context.Context, version string, added Change) (*Result, error) {
-	args, files, err := upgradeArgs(version, added, "--dry-run", "--json")
+// added and metered as Upgrade gives them: every check the upgrade runs before its job, nothing
+// asked, nothing changed.
+func (v VM) DryRunUpgrade(ctx context.Context, version string, added Change, metered bool) (*Result, error) {
+	args, files, err := upgradeArgs(version, added, metered, "--dry-run", "--json")
 	if err != nil {
 		return nil, err
 	}
@@ -581,13 +599,15 @@ var ErrNoDryRun = errors.New("the VM's installer has no --dry-run (an OS built w
 // dryRun runs `sudo -n <short>-stow <args…>`, a verb's dry run, with files on standard input:
 // logged as the verbs are, and a connection cut before its result is an error like any other
 // (nothing was scheduled). An installer that does not know --dry-run is ErrNoDryRun, one that
-// gives an upgrade no input ErrNoUpgradeInputs.
+// gives an upgrade no input ErrNoUpgradeInputs, one that does not know --metered ErrNoMetered.
 func (v VM) dryRun(ctx context.Context, verb string, files map[string]string, args ...string) (*Result, error) {
 	stdout, stderr, exit, err := v.verb(ctx, files, args...)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", verb, err)
 	}
 	switch {
+	case unknownFlag(stderr, exit, "--metered"):
+		return nil, fmt.Errorf("%s: %w", verb, ErrNoMetered)
 	case unknownFlag(stderr, exit, "--dry-run"):
 		return nil, fmt.Errorf("%s: %w", verb, ErrNoDryRun)
 	case unknownFlag(stderr, exit, "--answers"):
@@ -625,13 +645,16 @@ func (v VM) Rollback(ctx context.Context) (*Result, error) {
 
 // rebooting runs a verb whose job ends as it schedules a reboot, with files on standard input: a
 // connection cut before its result is ErrCut, an installer that gives an upgrade no input
-// ErrNoUpgradeInputs.
+// ErrNoUpgradeInputs, one that does not know --metered ErrNoMetered.
 func (v VM) rebooting(ctx context.Context, verb string, files map[string]string, args ...string) (*Result, error) {
 	stdout, stderr, exit, err := v.verb(ctx, files, args...)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", verb, err)
 	}
-	if unknownFlag(stderr, exit, "--answers") {
+	switch {
+	case unknownFlag(stderr, exit, "--metered"):
+		return nil, fmt.Errorf("%s: %w", verb, ErrNoMetered)
+	case unknownFlag(stderr, exit, "--answers"):
 		return nil, fmt.Errorf("%s: %w", verb, ErrNoUpgradeInputs)
 	}
 	if exit == SSHFailure && len(strings.TrimSpace(string(stdout))) == 0 {

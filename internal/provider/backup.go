@@ -47,10 +47,11 @@ var backupAttrTypes = map[string]attr.Type{
 	"schedule":       types.StringType,
 	"profile":        types.StringType,
 	"locked":         types.BoolType,
+	"open":           types.BoolType,
 }
 
 // backupComputed are backup's attributes the install gives when the configuration leaves them out.
-var backupComputed = map[string]bool{"retention_days": true, "schedule": true, "profile": true, "locked": true}
+var backupComputed = map[string]bool{"retention_days": true, "schedule": true, "profile": true, "locked": true, "open": true}
 
 type backupModel struct {
 	Destination   types.String `tfsdk:"destination"`
@@ -60,6 +61,7 @@ type backupModel struct {
 	Schedule      types.String `tfsdk:"schedule"`
 	Profile       types.String `tfsdk:"profile"`
 	Locked        types.Bool   `tfsdk:"locked"`
+	Open          types.Bool   `tfsdk:"open"`
 }
 
 type restoreModel struct {
@@ -109,8 +111,14 @@ func backupAttributes() map[string]schema.Attribute {
 				},
 				"locked": schema.BoolAttribute{
 					Optional: true, Computed: true,
-					MarkdownDescription: "The app socket may not change the settings (`--lock`, `--unlock`); the operator still does. Left out, the install's.",
+					MarkdownDescription: "The app socket may change none of the settings (`true`, `--lock`), whatever `open` says; the operator still does. `false` (`--unlock`) takes the lock off: from Stowage 0.74.0 the app then changes the schedule and the profile alone (with `keep_local`, the profile alone), unless `open`; before, every setting but the rclone config and `keep_local`. Left out, the install's.",
 					PlanModifiers:       []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+				},
+				"open": schema.BoolAttribute{
+					Optional: true, Computed: true,
+					MarkdownDescription: "The app socket may change the destination, the recipients and the retention too — what can lose the backups or hand them to another — (`true`, `--open`), or not (`false`, `--close`, an install's own default); `locked` leaves it none of them whatever this says. Given to the installer only when the configuration gives it; left out, the install's. " +
+						"Needs a release built by Stowage " + installer.BackupOpenMinStowage + " or later, whose installer names the capability `" + installer.CapBackupOpen + "`: another is refused at plan where the plan reads the installer (else a warning, and the apply refuses it). Null when the install does not say it (before Stowage 0.74.0).",
+					PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
 				},
 			},
 		},
@@ -135,7 +143,7 @@ func backupAttributes() map[string]schema.Attribute {
 				},
 				"unrecorded": schema.BoolAttribute{
 					Optional: true, Computed: true, Default: booldefault.StaticBool(false),
-					MarkdownDescription: "Load a backup this install recorded no digest of (`--unrecorded`): the records of a machine made again went with the old one. A backup whose digest differs from its record is refused whatever this says.",
+					MarkdownDescription: "Load, unchecked, a backup nothing proves to this install (`--unrecorded`): it recorded no digest of it, as the records of a machine made again went with the old one, and no seal proves it. From Stowage 0.74.0 a backup carries a seal, which proves it to an install made from an export that holds `STOWAGE_BACKUP_KEY`: leave this out then. Needed for a backup an earlier release took, or an export without that key. A backup that differs from its record or its seal is refused whatever this says.",
 				},
 			},
 		},
@@ -198,11 +206,26 @@ func backupConfig(ctx context.Context, b *backupModel, rclone string, diags *dia
 		l := b.Locked.ValueBool()
 		c.Lock = &l
 	}
+	if known(b.Open) {
+		o := b.Open.ValueBool()
+		c.Open = &o
+	}
+	return c
+}
+
+// backupConfigOf is backupConfig for b, open left out unless the configuration gives it: the plan
+// holds the install's otherwise, and an installer that takes no --close is not asked for it.
+func (r *installResource) backupConfigOf(ctx context.Context, b *backupModel, diags *diag.Diagnostics) installer.BackupConfig {
+	c := backupConfig(ctx, b, r.wo.rclone, diags)
+	if !r.wo.openGiven {
+		c.Open = nil
+	}
 	return c
 }
 
 // backupValue is the settings s as backup's value: a destination or keep_local left out when the
-// install has none, so settings removed on the target show as a change.
+// install has none, so settings removed on the target show as a change; open null from an installer
+// that does not say it.
 func backupValue(s *installer.BackupSettings) types.Object {
 	recips := make([]attr.Value, 0, len(s.Recipients))
 	for _, r := range s.Recipients {
@@ -223,6 +246,7 @@ func backupValue(s *installer.BackupSettings) types.Object {
 		"schedule":       types.StringValue(s.Schedule),
 		"profile":        types.StringValue(s.Profile),
 		"locked":         types.BoolValue(s.Locked),
+		"open":           types.BoolPointerValue(s.Open),
 	})
 }
 
@@ -449,10 +473,15 @@ func (r *installResource) backupTargetOf(m *installModel) (backupTarget, error) 
 	return nil, fmt.Errorf("the %s target has no backup settings", targetKind(m))
 }
 
+// noBackupUntil says what settings that were not set leave: an install given none before runs no
+// backup.
+const noBackupUntil = " Until then an install that had no backup settings, as a new one, runs no backup: its data is not backed up."
+
 // backupSteps runs, on the install m holds, the steps due: `backup config` with the settings m
 // gives (m's backup then set from the answer), then the restore, which runs only when mayRestore,
 // asked right before it, says so. Each that fails is told by fail, the steps left recorded
-// pending in p, so the next plan shows an update that runs them: a create's fail is a warning,
+// pending in p, so the next plan shows an update that runs them (settings not set say what that
+// leaves, noBackupUntil): a create's fail is a warning,
 // as an error would taint an install whose replacement is a destroy.
 func (r *installResource) backupSteps(ctx context.Context, m *installModel, due backupPending, p privateData, fail func(summary, detail string), mayRestore func() (bool, error), diags *diag.Diagnostics) {
 	rs := restoreOf(ctx, m.Restore, diags)
@@ -468,7 +497,7 @@ func (r *installResource) backupSteps(ctx context.Context, m *installModel, due 
 	}
 	if b := backupOf(ctx, m.Backup, diags); due.Config && b != nil && known(b.Destination) && known(b.KeepLocal) {
 		// Refused at validate when both were known then: state can hold only one.
-		fail("Setting the backup settings failed", "backup gives both destination and keep_local: give one of them. The step stays pending, and runs (with any restore left) at the next apply.")
+		fail("Setting the backup settings failed", "backup gives both destination and keep_local: give one of them. The step stays pending, and runs (with any restore left) at the next apply."+noBackupUntil)
 		return
 	}
 	if !due.Config && !due.Restore {
@@ -476,7 +505,11 @@ func (r *installResource) backupSteps(ctx context.Context, m *installModel, due 
 	}
 	t, err := r.backupTargetOf(m)
 	if err != nil {
-		fail("The backup settings and the restore did not run", err.Error()+". The install is recorded: the next plan shows an update that runs them.")
+		detail := err.Error() + ". The install is recorded: the next plan shows an update that runs them."
+		if due.Config {
+			detail += noBackupUntil
+		}
+		fail("The backup settings and the restore did not run", detail)
 		return
 	}
 	if due.Config {
@@ -485,13 +518,13 @@ func (r *installResource) backupSteps(ctx context.Context, m *installModel, due 
 		case b == nil:
 			left.Config = false
 		default:
-			s, err := t.BackupConfig(ctx, backupConfig(ctx, b, r.wo.rclone, diags))
+			s, err := t.BackupConfig(ctx, r.backupConfigOf(ctx, b, diags))
 			if err != nil {
 				then := "the next plan shows an update that sets them again"
 				if left.Restore {
 					then += ", then restores"
 				}
-				fail("Setting the backup settings failed", installerDetail(err)+"\n\nThe install is recorded: "+then+".")
+				fail("Setting the backup settings failed", installerDetail(err)+"\n\nThe install is recorded: "+then+"."+noBackupUntil)
 				return
 			}
 			left.Config = false
@@ -586,9 +619,9 @@ func plannedOver(ctx context.Context, planned, got types.Object, diags *diag.Dia
 	out := map[string]attr.Value{}
 	pa, ga := planned.Attributes(), got.Attributes()
 	for k, v := range ga {
-		// The configuration's alone (not computed): as planned, null included. A computed one:
-		// as planned when it was known, else the install's.
-		if p, ok := pa[k]; ok && !p.IsUnknown() && (!p.IsNull() || !backupComputed[k]) {
+		// As planned when it was known, null included (OpenTofu refuses an apply that saves
+		// another value: open is planned null over a state without one), else the install's.
+		if p, ok := pa[k]; ok && !p.IsUnknown() {
 			v = p
 		}
 		out[k] = v
@@ -778,8 +811,9 @@ func (objectValidator) ValidateString(_ context.Context, req validator.StringReq
 }
 
 // byHand says what a restore by hand loads: into any install (--unrecorded as the configuration
-// says), into an install made again from an export (always --unrecorded: it holds no records of
-// the old machine's backups), or the restore a cut one left half done (made again too).
+// says), into an install made again from an export (which holds no records of the old machine's
+// backups: --unrecorded unless the backup's seal proves it), or the restore a cut one left half
+// done (made again too).
 type byHand int
 
 const (
@@ -788,20 +822,25 @@ const (
 	byHandCut
 )
 
+// sealNote says when a restore by hand needs --unrecorded.
+const sealNote = "; --unrecorded only for a backup no seal proves: from Stowage 0.74.0 a backup's seal proves it to an install made from an export that holds STOWAGE_BACKUP_KEY"
+
 // restoreByHand is the restore an operator runs on m's target, the identity on standard input:
 // of rs's object, else, finishing a cut restore, of the object it named (the first line of the
 // install's .stowage-volumes-split), else of one the install's `backup list` names; through sudo
 // over SSH on the VM (its install in /usr/local/<name>), with the install's directory on Docker.
+// It is unchecked (--unrecorded) only as the configuration says: what the backup or the export
+// holds decides otherwise, which sealNote tells.
 func restoreByHand(m *installModel, rs *restoreModel, how byHand) string {
-	object, unrecorded := "OBJECT", " --unrecorded"
+	object, unrecorded, note := "OBJECT", " [--unrecorded]", sealNote
 	if rs != nil && known(rs.Object) {
 		object = shellWord(rs.Object.ValueString())
 		switch {
-		case how != byHandAny:
 		case !known(rs.Unrecorded):
-			unrecorded = " [--unrecorded]"
-		case !rs.Unrecorded.ValueBool():
-			unrecorded = ""
+		case rs.Unrecorded.ValueBool():
+			unrecorded, note = " --unrecorded", ""
+		case how == byHandAny:
+			unrecorded, note = "", ""
 		}
 	} else {
 		rs = nil
@@ -809,7 +848,7 @@ func restoreByHand(m *installModel, rs *restoreModel, how byHand) string {
 	var cmd, list, split string
 	if targetKind(m) == "vm" && m.VM != nil {
 		ctl := "sudo " + m.VM.ShortName.ValueString() + "-stow"
-		cmd = fmt.Sprintf("`%s restore %s%s --yes --identity -` over SSH (the identity on standard input)", ctl, object, unrecorded)
+		cmd = fmt.Sprintf("`%s restore %s%s --yes --identity -` over SSH (the identity on standard input%s)", ctl, object, unrecorded, note)
 		list = fmt.Sprintf("`%s backup list`", ctl)
 		name := installName(m)
 		if name == "" {
@@ -819,7 +858,7 @@ func restoreByHand(m *installModel, rs *restoreModel, how byHand) string {
 	} else {
 		dir := shellWord(m.ID.ValueString())
 		ctl := shellWord(m.ID.ValueString() + "/" + m.ShortName.ValueString() + "-stow")
-		cmd = fmt.Sprintf("`%s restore %s%s --yes --identity - --dir %s` on the host (the identity on standard input)", ctl, object, unrecorded, dir)
+		cmd = fmt.Sprintf("`%s restore %s%s --yes --identity - --dir %s` on the host (the identity on standard input%s)", ctl, object, unrecorded, dir, note)
 		list = fmt.Sprintf("`%s backup list --dir %s`", ctl, dir)
 		split = m.ID.ValueString() + "/.stowage-volumes-split"
 	}

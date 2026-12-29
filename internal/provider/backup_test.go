@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -604,7 +607,7 @@ func TestRestoreGate(t *testing.T) {
 	f.set("restore", reply{})
 	a := h.apply(nil, h.plan(nil, vmConfig(h)).PlannedState, vmConfig(h))
 	if len(f.callsOf("restore")) != 0 || len(f.callsOf("install")) != 0 || !strings.Contains(errorsOf(a.Diagnostics), "The VM holds an install of its own") ||
-		!strings.Contains(errorsOf(a.Diagnostics), "`sudo notes-stow restore notes-full-x.pgdump.age --unrecorded --yes --identity -` over SSH (the identity on standard input) loads it") {
+		!strings.Contains(errorsOf(a.Diagnostics), "`sudo notes-stow restore notes-full-x.pgdump.age [--unrecorded] --yes --identity -` over SSH (the identity on standard input; --unrecorded only for a backup no seal proves: from Stowage 0.74.0 a backup's seal proves it to an install made from an export that holds STOWAGE_BACKUP_KEY) loads it") {
 		t.Fatalf("a VM's own install: %s", diagText(a.Diagnostics))
 	}
 	// Installed by an earlier apply, awaiting its data: the export not given again, the restore run.
@@ -639,19 +642,19 @@ func TestRestoreGate(t *testing.T) {
 	}
 }
 
-// An apply saves its plan: the configuration's own values as planned, null included; a computed
-// one the plan did not know, the install's.
+// An apply saves its plan: each value as planned, null included; one the plan did not know, the
+// install's.
 func TestPlannedOver(t *testing.T) {
 	t.Parallel()
 	planned := types.ObjectValueMust(backupAttrTypes, map[string]attr.Value{
 		"destination": types.StringNull(), "keep_local": types.Int64Value(2), "recipients": types.ListValueMust(types.StringType, []attr.Value{types.StringValue("age1a")}),
-		"retention_days": types.Int64Unknown(), "schedule": types.StringValue("weekly"), "profile": types.StringUnknown(), "locked": types.BoolNull(),
+		"retention_days": types.Int64Unknown(), "schedule": types.StringValue("weekly"), "profile": types.StringUnknown(), "locked": types.BoolUnknown(), "open": types.BoolNull(),
 	})
-	got := backupValue(&installer.BackupSettings{Configured: true, Destination: "dav:b", Recipients: []string{"age1b"}, RetentionDays: 9, Schedule: "daily", Profile: "full", Locked: true})
+	got := backupValue(&installer.BackupSettings{Configured: true, Destination: "dav:b", Recipients: []string{"age1b"}, RetentionDays: 9, Schedule: "daily", Profile: "full", Locked: true, Open: new(bool)})
 	var d diag.Diagnostics
 	out := plannedOver(context.Background(), planned, got, &d).Attributes()
 	if !out["destination"].IsNull() || !out["keep_local"].Equal(types.Int64Value(2)) || !out["schedule"].Equal(types.StringValue("weekly")) ||
-		!out["retention_days"].Equal(types.Int64Value(9)) || !out["profile"].Equal(types.StringValue("full")) || !out["locked"].Equal(types.BoolValue(true)) ||
+		!out["retention_days"].Equal(types.Int64Value(9)) || !out["profile"].Equal(types.StringValue("full")) || !out["locked"].Equal(types.BoolValue(true)) || !out["open"].IsNull() ||
 		!out["recipients"].Equal(planned.Attributes()["recipients"]) || d.HasError() {
 		t.Fatalf("%v %v", out, d)
 	}
@@ -697,7 +700,7 @@ func TestBothTargetsAtApply(t *testing.T) {
 	t.Parallel()
 	both := types.ObjectValueMust(backupAttrTypes, map[string]attr.Value{
 		"destination": types.StringValue("dav:b"), "keep_local": types.Int64Value(2), "recipients": types.ListValueMust(types.StringType, nil),
-		"retention_days": types.Int64Null(), "schedule": types.StringNull(), "profile": types.StringNull(), "locked": types.BoolNull(),
+		"retention_days": types.Int64Null(), "schedule": types.StringNull(), "profile": types.StringNull(), "locked": types.BoolNull(), "open": types.BoolNull(),
 	})
 	m := installModel{Backup: both, Restore: types.ObjectNull(map[string]attr.Type{"object": types.StringType, "unrecorded": types.BoolType}),
 		Docker: &dockerModel{}, ShortName: types.StringValue("notes")}
@@ -742,7 +745,7 @@ func TestVMCreateAgainAfterAFailedInstall(t *testing.T) {
 			t.Fatalf("still running: %q, %s", f.ops(), errorsOf(a.Diagnostics))
 		}
 		if c.want == "A restore left the VM's volumes half restored" && (len(f.callsOf("install")) != 0 || len(f.callsOf("restore")) != 0 ||
-			!strings.Contains(errorsOf(a.Diagnostics), "`sudo notes-stow restore OBJECT --unrecorded --yes --identity -` over SSH (the identity on standard input), OBJECT the cut restore's")) {
+			!strings.Contains(errorsOf(a.Diagnostics), "`sudo notes-stow restore OBJECT [--unrecorded] --yes --identity -` over SSH (the identity on standard input; --unrecorded only for a backup no seal proves: from Stowage 0.74.0 a backup's seal proves it to an install made from an export that holds STOWAGE_BACKUP_KEY), OBJECT the cut restore's")) {
 			t.Fatalf("half restored: %q, %s", f.ops(), errorsOf(a.Diagnostics))
 		}
 	}
@@ -757,7 +760,7 @@ func TestVMCreateRefusalsNameTheWayOn(t *testing.T) {
 		"secrets_wo": str(exportFile), "restore": h.restoreValue("b1"), "restore_identity_wo": str("AGE-SECRET-KEY-1"),
 		"backup": h.backupValue(map[string]tftypes.Value{"keep_local": num(2), "recipients": strList("age1ops")}),
 	})
-	if got := errorsOf(h.apply(nil, h.plan(nil, config).PlannedState, config).Diagnostics); !strings.Contains(got, "`sudo notes-stow restore b1 --unrecorded --yes --identity -`") {
+	if got := errorsOf(h.apply(nil, h.plan(nil, config).PlannedState, config).Diagnostics); !strings.Contains(got, "`sudo notes-stow restore b1 [--unrecorded] --yes --identity -`") {
 		t.Fatalf("half restored: %s", got)
 	}
 }
@@ -775,24 +778,36 @@ func TestRestoreByHand(t *testing.T) {
 	if got := restoreByHand(docker, rs, byHandAny); !strings.Contains(got, "`/srv/notes/notes-stow restore b1 --yes --identity - --dir /srv/notes` on the host") {
 		t.Errorf("docker: %s", got)
 	}
-	if got := restoreByHand(docker, nil, byHandAny); !strings.Contains(got, "restore OBJECT --unrecorded --yes") || !strings.Contains(got, "`/srv/notes/notes-stow backup list --dir /srv/notes` names") {
+	if got := restoreByHand(docker, nil, byHandAny); !strings.Contains(got, "restore OBJECT [--unrecorded] --yes") || !strings.Contains(got, "`/srv/notes/notes-stow backup list --dir /srv/notes` names") {
 		t.Errorf("docker, no restore: %s", got)
 	}
-	// Finishing a cut restore into an install made again: the object it named, always
-	// --unrecorded (the install holds no records of the old machine's backups).
+	// Finishing a cut restore into an install made again: the object it named, --unrecorded left
+	// to whether the backup's seal proves it.
 	vm.Installer = types.StringValue(image)
-	if got := restoreByHand(vm, nil, byHandCut); !strings.Contains(got, "`sudo notes-stow restore OBJECT --unrecorded --yes --identity -`") ||
+	if got := restoreByHand(vm, nil, byHandCut); !strings.Contains(got, "`sudo notes-stow restore OBJECT [--unrecorded] --yes --identity -`") ||
 		!strings.Contains(got, "OBJECT the cut restore's (the first line of /usr/local/notes/.stowage-volumes-split on the target)") || strings.Contains(got, "backup list") {
 		t.Errorf("split, no restore: %s", got)
 	}
 	if got := restoreByHand(docker, nil, byHandCut); !strings.Contains(got, "the first line of /srv/notes/.stowage-volumes-split") {
 		t.Errorf("docker split, no restore: %s", got)
 	}
-	// rs says no --unrecorded: an install made again still needs it.
+	// rs says no --unrecorded: an install made again needs it for a backup no seal proves alone.
+	const seal = "--unrecorded only for a backup no seal proves: from Stowage 0.74.0 a backup's seal proves it to an install made from an export that holds STOWAGE_BACKUP_KEY"
 	for _, how := range []byHand{byHandCut, byHandMadeAgain} {
-		if got := restoreByHand(vm, rs, how); !strings.Contains(got, "restore b1 --unrecorded --yes") || strings.Contains(got, "OBJECT") {
-			t.Errorf("%d, a restore: %s", how, got)
+		for _, m := range []*installModel{vm, docker} {
+			if got := restoreByHand(m, rs, how); !strings.Contains(got, "restore b1 [--unrecorded] --yes") || !strings.Contains(got, seal) || strings.Contains(got, "OBJECT") {
+				t.Errorf("%d, a restore: %s", how, got)
+			}
 		}
+	}
+	// The configuration says which: its command as it is, nothing of the seal.
+	for _, how := range []byHand{byHandAny, byHandCut, byHandMadeAgain} {
+		if got := restoreByHand(vm, &restoreModel{Object: types.StringValue("b1"), Unrecorded: types.BoolValue(true)}, how); !strings.Contains(got, "restore b1 --unrecorded --yes") || strings.Contains(got, "seal") {
+			t.Errorf("%d, unrecorded: %s", how, got)
+		}
+	}
+	if got := restoreByHand(vm, rs, byHandAny); strings.Contains(got, "--unrecorded") {
+		t.Errorf("not unrecorded: %s", got)
 	}
 }
 
@@ -826,7 +841,7 @@ func TestRestoreByHandQuotesAndUnknowns(t *testing.T) {
 	if got := restoreByHand(docker, rs, byHandAny); !strings.Contains(got, "`'/srv/my apps/notes/notes-stow' restore b1 --yes --identity - --dir '/srv/my apps/notes'`") {
 		t.Errorf("quoted: %s", got)
 	}
-	if got := restoreByHand(docker, &restoreModel{Object: types.StringUnknown(), Unrecorded: types.BoolUnknown()}, byHandAny); !strings.Contains(got, "restore OBJECT --unrecorded") || !strings.Contains(got, "backup list") {
+	if got := restoreByHand(docker, &restoreModel{Object: types.StringUnknown(), Unrecorded: types.BoolUnknown()}, byHandAny); !strings.Contains(got, "restore OBJECT [--unrecorded]") || !strings.Contains(got, "backup list") {
 		t.Errorf("unknown: %s", got)
 	}
 	if got := restoreByHand(docker, &restoreModel{Object: types.StringValue("b1"), Unrecorded: types.BoolUnknown()}, byHandAny); !strings.Contains(got, "restore b1 [--unrecorded] --yes") {
@@ -847,7 +862,7 @@ func TestBackupAddedByAnUpdate(t *testing.T) {
 	if d := errorsOf(p.Diagnostics); d != "" {
 		t.Fatal(d)
 	}
-	for _, k := range []string{"retention_days", "schedule", "profile", "locked"} {
+	for _, k := range []string{"retention_days", "schedule", "profile", "locked", "open"} {
 		if h.backupAttr(t, p.PlannedState, k).IsKnown() {
 			t.Errorf("%s planned known: %v", k, h.backupAttr(t, p.PlannedState, k))
 		}
@@ -1194,5 +1209,320 @@ func TestPendingSettingsSavedWhenTheRestoreFails(t *testing.T) {
 	u = h.update(u.NewState, upgraded)
 	if !strings.Contains(errorsOf(u.Diagnostics), "Restoring notes-full-x.pgdump.age failed") || slices.Contains(h.fake.ops(), "backup") {
 		t.Fatalf("calls %q: %s", h.fake.ops(), diagText(u.Diagnostics))
+	}
+}
+
+// openVMConfig is a VM configuration with backup settings to a destination, and extra of them.
+func openVMConfig(h *harness, extra map[string]tftypes.Value) tftypes.Value {
+	vals := map[string]tftypes.Value{"destination": str("dav:backups"), "recipients": strList("age1ops")}
+	maps.Copy(vals, extra)
+	return h.vmConfig("1.1.0", map[string]tftypes.Value{"backup": h.backupValue(vals)})
+}
+
+func openSettings(open string) string {
+	return strings.Replace(backupSettingsJSON, `"locked":false`, `"locked":false,"open":`+open, 1)
+}
+
+// backup.open is --open or --close, given only when the configuration gives it; a refresh reads
+// the install's.
+func TestBackupOpen(t *testing.T) {
+	t.Parallel()
+	h, f := newVMHarness(t)
+	f.set("describe", reply{stdout: naming(vmDescribe, installer.CapBackupOpen)})
+	f.set("backup", reply{stdout: openSettings("true")})
+	state := h.create(openVMConfig(h, map[string]tftypes.Value{"open": boolean(true)}))
+	if argv := f.callsOf("backup")[0].argv; !slices.Contains(argv, "--open") || slices.Contains(argv, "--close") {
+		t.Fatalf("open = true: %q", argv)
+	}
+	if !h.backupAttr(t, state, "open").Equal(boolean(true)) {
+		t.Fatalf("open in state: %v", h.backupAttr(t, state, "open"))
+	}
+	// Closed on the target: the next plan opens it again.
+	f.set("backup", reply{stdout: openSettings("false")})
+	read := h.read(state).NewState
+	if !h.backupAttr(t, read, "open").Equal(boolean(false)) {
+		t.Fatalf("a refresh reads open %v", h.backupAttr(t, read, "open"))
+	}
+	f.reset()
+	if d := errorsOf(h.update(read, openVMConfig(h, map[string]tftypes.Value{"open": boolean(false), "schedule": str("weekly")})).Diagnostics); d != "" {
+		t.Fatal(d)
+	}
+	if argv := f.callsOf("backup")[0].argv; !slices.Contains(argv, "--close") || slices.Contains(argv, "--open") {
+		t.Fatalf("open = false: %q", argv)
+	}
+	// Left out: the install's, never given again with another setting.
+	f.reset()
+	a := h.update(read, openVMConfig(h, map[string]tftypes.Value{"schedule": str("weekly")}))
+	if d := errorsOf(a.Diagnostics); d != "" || !h.backupAttr(t, a.NewState, "open").Equal(boolean(false)) {
+		t.Fatalf("%s: open %v", d, h.backupAttr(t, a.NewState, "open"))
+	}
+	if argv := f.callsOf("backup")[0].argv; slices.Contains(argv, "--close") || slices.Contains(argv, "--open") {
+		t.Fatalf("open left out: %q", argv)
+	}
+}
+
+// naming is desc, a describe, whose installer names capabilities.
+func naming(desc string, capabilities ...string) string {
+	b, _ := json.Marshal(capabilities) // strings always marshal
+	return strings.TrimSuffix(desc, "}") + `,"stowage_version":"0.76.1","capabilities":` + string(b) + `}`
+}
+
+const openRefused = "whose installer does not name the capability backup-open: backup.open needs a release built by Stowage 0.77.0 or later"
+
+// An installer that does not name backup-open is refused backup.open at plan, nothing run; left
+// out, it is driven as before, its capabilities not read.
+func TestBackupOpenOnAnOlderInstaller(t *testing.T) {
+	t.Parallel()
+	h, f := newVMHarness(t)
+	f.set("backup", reply{stdout: backupSettingsJSON})
+	state := h.create(openVMConfig(h, nil))
+	if v := h.backupAttr(t, state, "open"); !v.IsNull() {
+		t.Fatalf("open in state: %v", v)
+	}
+	f.reset()
+	if p := h.plan(state, openVMConfig(h, nil)); diagText(p.Diagnostics) != "" || !h.value(p.PlannedState).Equal(h.value(state)) || len(f.ops()) != 0 {
+		t.Fatalf("open left out: %s, calls %q", diagText(p.Diagnostics), f.ops())
+	}
+	if p := h.plan(state, openVMConfig(h, map[string]tftypes.Value{"schedule": str("weekly")})); diagText(p.Diagnostics) != "" || len(f.ops()) != 0 {
+		t.Fatalf("another setting's plan: %s, calls %q", diagText(p.Diagnostics), f.ops())
+	}
+	if d := errorsOf(h.update(state, openVMConfig(h, map[string]tftypes.Value{"schedule": str("weekly")})).Diagnostics); d != "" {
+		t.Fatalf("another setting: %s", d)
+	}
+	if argv := strings.Join(f.callsOf("backup")[0].argv, " "); strings.Contains(argv, "--open") || strings.Contains(argv, "--close") {
+		t.Fatalf("another setting: %s", argv)
+	}
+	for _, desc := range []string{vmDescribe, naming(vmDescribe, "ssh-allow")} {
+		f.set("describe", reply{stdout: desc})
+		for _, open := range []bool{true, false} {
+			f.reset()
+			d := errorsOf(h.plan(state, openVMConfig(h, map[string]tftypes.Value{"open": boolean(open)})).Diagnostics)
+			if !strings.Contains(d, openRefused) || !slices.Equal(f.ops(), []string{"describe"}) {
+				t.Fatalf("open = %v: %s, calls %q", open, d, f.ops())
+			}
+		}
+	}
+	// Not known at plan: it may be left out, so nothing is refused yet.
+	f.reset()
+	unknown := openVMConfig(h, map[string]tftypes.Value{"open": tftypes.NewValue(tftypes.Bool, tftypes.UnknownValue)})
+	if d := diagText(h.plan(state, unknown).Diagnostics); strings.Contains(d, "backup.open") {
+		t.Fatalf("open not known: %s", d)
+	}
+	// A VM that does not answer refuses nothing at plan.
+	f.set("describe", reply{exit: 255, stderr: "ssh: connect to host 192.0.2.7 port 22: Connection refused"})
+	p := h.plan(state, openVMConfig(h, map[string]tftypes.Value{"open": boolean(true)}))
+	if errorsOf(p.Diagnostics) != "" || !strings.Contains(diagText(p.Diagnostics), "Whether the release takes backup.open is not checked yet") {
+		t.Fatalf("a VM not read: %s", diagText(p.Diagnostics))
+	}
+}
+
+// A VM's create reads the installer before it installs: an open its release does not take is
+// refused there, nothing installed; its plan, which does not reach the VM, says so.
+func TestBackupOpenOnAVMsCreate(t *testing.T) {
+	t.Parallel()
+	h, f := newVMHarness(t)
+	config := openVMConfig(h, map[string]tftypes.Value{"open": boolean(true)})
+	p := h.plan(nil, config)
+	if d := diagText(p.Diagnostics); errorsOf(p.Diagnostics) != "" || !strings.Contains(d, "Whether the release takes backup.open is not checked yet") || len(f.ops()) != 0 {
+		t.Fatalf("plan: %s, calls %q", d, f.ops())
+	}
+	a := h.apply(nil, p.PlannedState, config)
+	if d := errorsOf(a.Diagnostics); !strings.Contains(d, openRefused) || !strings.Contains(d, "Nothing was installed.") || slices.Contains(f.ops(), "install") {
+		t.Fatalf("apply: %s, calls %q", d, f.ops())
+	}
+	if d := diagText(h.plan(nil, openVMConfig(h, nil)).Diagnostics); strings.Contains(d, "backup.open") {
+		t.Fatalf("open left out: %s", d)
+	}
+	// Named, and refused all the same: the install stands, and the warning says it has no backup.
+	f.set("describe", reply{stdout: naming(vmDescribe, installer.CapBackupOpen)})
+	f.set("backup", reply{exit: 1, stderr: "Error: unknown flag: --open\n"})
+	a = h.apply(nil, h.plan(nil, config).PlannedState, config)
+	if d := diagText(a.Diagnostics); errorsOf(a.Diagnostics) != "" || !strings.Contains(d, "backup.open needs a release built by Stowage 0.77.0 or later") ||
+		!strings.Contains(d, "runs no backup: its data is not backed up") {
+		t.Fatalf("refused by the installer: %s", d)
+	}
+}
+
+// A VM's upgrade sets the backup settings with the new release's installer, which no plan reads:
+// a VM whose installer names backup-open is upgraded to one that does; any other is a warning.
+func TestBackupOpenBesideAVMsUpgrade(t *testing.T) {
+	t.Parallel()
+	h, f := newVMHarness(t)
+	f.set("backup", reply{stdout: backupSettingsJSON})
+	state := h.create(openVMConfig(h, nil))
+	config := h.vmConfig("1.2.0", map[string]tftypes.Value{"backup": h.backupValue(map[string]tftypes.Value{
+		"destination": str("dav:backups"), "recipients": strList("age1ops"), "open": boolean(true)})})
+	for desc, warned := range map[string]bool{vmDescribe: true, naming(vmDescribe, installer.CapBackupOpen): false} {
+		f.set("describe", reply{stdout: desc})
+		p := h.plan(state, config)
+		if errorsOf(p.Diagnostics) != "" || strings.Contains(diagText(p.Diagnostics), "whose installer no plan reads") != warned {
+			t.Fatalf("warned %v: %s", warned, diagText(p.Diagnostics))
+		}
+	}
+}
+
+// On Docker the installer that sets open is read at plan: a create's and another installer's on
+// this machine, before the host is reached, the install's own on its target.
+func TestBackupOpenOnDocker(t *testing.T) {
+	t.Parallel()
+	settings := func(h *harness, extra map[string]tftypes.Value, more map[string]tftypes.Value) tftypes.Value {
+		vals := map[string]tftypes.Value{"keep_local": num(3), "recipients": strList("age1ops")}
+		maps.Copy(vals, extra)
+		out := map[string]tftypes.Value{"backup": h.backupValue(vals)}
+		maps.Copy(out, more)
+		return h.dockerConfig(out)
+	}
+	open := map[string]tftypes.Value{"open": boolean(true)}
+	local := `{"format":1,"configured":true,"destination":"","keep_local":3,"rclone_config_set":false,"rclone_config_from":"","recipients":["age1ops"],"retention_days":30,"schedule":"daily","profile":"full","locked":false}`
+	h := newHarness(t, nil)
+	h.fake.set("backup", reply{stdout: local})
+	p := h.plan(nil, settings(h, open, nil))
+	if d := errorsOf(p.Diagnostics); !strings.Contains(d, openRefused) || !slices.Equal(h.fake.ops(), []string{"fetch", "describe"}) {
+		t.Fatalf("create: %s, calls %q", d, h.fake.ops())
+	}
+	for _, c := range h.fake.conns {
+		if c.Host != "" {
+			t.Fatalf("the create's plan reached %s", c.Host)
+		}
+	}
+	// Not read at plan: the apply reads it before it installs.
+	h.fake.then("fetch", reply{exit: 1, stderr: "no route to the registry"}, reply{exit: 1, stderr: "no route to the registry"})
+	p = h.plan(nil, settings(h, open, nil))
+	if errorsOf(p.Diagnostics) != "" || !strings.Contains(diagText(p.Diagnostics), "no route to the registry") {
+		t.Fatalf("a registry not reached: %s", diagText(p.Diagnostics))
+	}
+	h.fake.reset()
+	a := h.apply(nil, p.PlannedState, settings(h, open, nil))
+	if d := errorsOf(a.Diagnostics); !strings.Contains(d, openRefused) || !strings.Contains(d, "Nothing was installed.") || slices.Contains(h.fake.ops(), "install") {
+		t.Fatalf("apply: %s, calls %q", d, h.fake.ops())
+	}
+	state := h.create(settings(h, nil, nil))
+	h.fake.reset()
+	if d := errorsOf(h.plan(state, settings(h, open, nil)).Diagnostics); !strings.Contains(d, openRefused) || !slices.Equal(h.fake.ops(), []string{"kept-describe"}) {
+		t.Fatalf("the install's installer: %s, calls %q", d, h.fake.ops())
+	}
+	// Another installer: its own describe decides, not the kept one's.
+	next := map[string]tftypes.Value{"installer": str(image2)}
+	if d := errorsOf(h.plan(state, settings(h, open, next)).Diagnostics); !strings.Contains(d, openRefused) {
+		t.Fatalf("an upgrade to an older one: %s", d)
+	}
+	h.fake.set("describe", reply{stdout: naming(describe2, installer.CapBackupOpen)})
+	h.fake.reset()
+	if d := diagText(h.plan(state, settings(h, open, next)).Diagnostics); strings.Contains(d, "backup.open") || !slices.Equal(h.fake.ops(), []string{"fetch", "describe"}) {
+		t.Fatalf("an upgrade: %s, calls %q", d, h.fake.ops())
+	}
+	h.fake.set("kept-describe", reply{stdout: naming(describe1, installer.CapBackupOpen)})
+	if d := errorsOf(h.update(state, settings(h, open, nil)).Diagnostics); d != "" {
+		t.Fatal(d)
+	}
+	if argv := h.fake.callsOf("backup")[0].argv; !slices.Contains(argv, "--open") {
+		t.Fatalf("backup %q", argv)
+	}
+	// The keys of the release installed not read, and no public_keys: the new one is not run.
+	h.fake.reset()
+	h.fake.keysErr = map[string]error{image: errors.New("the registry does not answer")}
+	p = h.plan(state, settings(h, open, next))
+	if errorsOf(p.Diagnostics) != "" || !strings.Contains(diagText(p.Diagnostics), "the keys of the release installed were not read") || len(h.fake.ops()) != 0 {
+		t.Fatalf("keys not read: %s, calls %q", diagText(p.Diagnostics), h.fake.ops())
+	}
+}
+
+// A restore a create left pending sets the settings before the release changes: the installer the
+// install keeps decides open, not the new one's.
+func TestBackupOpenBesideAPendingRestore(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	h.fake.set("backup", reply{stdout: backupSettingsJSON})
+	h.fake.set("restore", reply{exit: 1, stderr: "the destination does not answer\n"})
+	h.fake.set("status", reply{stdout: strings.Replace(h.fake.replies["status"].stdout, `"previous":null`, `"previous":null,"restore_awaited":true`, 1)})
+	config := h.madeAgain(nil)
+	a := h.apply(nil, h.plan(nil, config).PlannedState, config)
+	if d := diagText(a.Diagnostics); errorsOf(a.Diagnostics) != "" || !strings.Contains(d, "Restoring notes-full-x.pgdump.age failed") {
+		t.Fatalf("create: %s", d)
+	}
+	h.fake.set("describe", reply{stdout: naming(describe2, installer.CapBackupOpen)})
+	h.fake.reset()
+	p := h.plan(a.NewState, h.madeAgain(map[string]tftypes.Value{"installer": str(image2), "backup": h.backupValue(map[string]tftypes.Value{
+		"destination": str("dav:backups"), "recipients": strList("age1ops"), "open": boolean(true)})}))
+	if d := errorsOf(p.Diagnostics); !strings.Contains(d, openRefused) || !strings.Contains(d, "take open out for that apply") || !slices.Equal(h.fake.ops(), []string{"kept-describe"}) {
+		t.Fatalf("%s, calls %q", d, h.fake.ops())
+	}
+}
+
+// The same on a VM: its OS's installer sets them before the upgrade, whatever the next release's.
+func TestBackupOpenBesideAVMsPendingRestore(t *testing.T) {
+	t.Parallel()
+	h, f := newVMHarness(t)
+	f.set("backup", reply{stdout: backupSettingsJSON})
+	f.set("restore", reply{exit: 1, stderr: "the destination does not answer\n"})
+	config := func(version string, open tftypes.Value) tftypes.Value {
+		return h.vmConfig(version, map[string]tftypes.Value{"secrets_wo": str(exportFile), "restore": h.restoreValue("notes-full-x.pgdump.age"),
+			"restore_identity_wo": str("AGE-SECRET-KEY-" + secretVal),
+			"backup":              h.backupValue(map[string]tftypes.Value{"destination": str("dav:backups"), "recipients": strList("age1ops"), "open": open})})
+	}
+	none := tftypes.NewValue(tftypes.Bool, nil)
+	f.then("status", reply{stdout: strings.Replace(vmStatusJSON("1.1.0", "boot-1", ""), `"installed":{"version":"1.1.0","revision":1}`, `"installed":null`, 1)},
+		reply{stdout: strings.Replace(vmStatusJSON("1.1.0", "boot-1", ""), `"installed":{"version":"1.1.0","revision":1}`, `"installed":null`, 1)})
+	f.set("status", reply{stdout: vmStatusJSON("1.1.0", "boot-1", `,"restore_awaited":true`)})
+	a := h.apply(nil, h.plan(nil, config("1.1.0", none)).PlannedState, config("1.1.0", none))
+	if d := diagText(a.Diagnostics); errorsOf(a.Diagnostics) != "" || !strings.Contains(d, "Restoring notes-full-x.pgdump.age failed") {
+		t.Fatalf("create: %s", d)
+	}
+	if d := errorsOf(h.plan(a.NewState, config("1.2.0", boolean(true))).Diagnostics); !strings.Contains(d, openRefused) || !strings.Contains(d, "take open out for that apply") {
+		t.Fatalf("beside an upgrade: %s", d)
+	}
+}
+
+// A registry that never answers ends a create's plan at its bound, with a warning.
+func TestBackupOpenCreatePlanIsBounded(t *testing.T) {
+	t.Parallel()
+	f := newFake()
+	f.set("fetch", reply{block: true})
+	r := &installResource{data: &Data{NewRunner: f.factory, Installers: f, SettingsKnown: true, TempDir: t.TempDir(), PlanTimeout: time.Millisecond}}
+	m := &installModel{Installer: types.StringValue(image), Docker: &dockerModel{},
+		Backup: backupValue(&installer.BackupSettings{Open: new(bool)})}
+	// Its end is the test's failure, never its wait: the plan's own bound comes first.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var diags diag.Diagnostics
+	r.planOpenCreate(ctx, m, m, &diags)
+	if ctx.Err() != nil {
+		t.Fatal("the plan ran on after its bound")
+	}
+	if diags.HasError() || diags.WarningsCount() != 1 || !strings.Contains(diags[0].Detail(), "deadline exceeded") {
+		t.Fatalf("%v", diags)
+	}
+}
+
+// A state an earlier provider wrote has no open: it plans no change, and an update of another
+// setting saves what its plan said, whatever the install now answers.
+func TestBackupOpenOnAnEarlierState(t *testing.T) {
+	t.Parallel()
+	h, f := newVMHarness(t)
+	f.set("backup", reply{stdout: openSettings("false")})
+	state := h.create(openVMConfig(h, nil))
+	old := h.earlier("vm", state, func(m map[string]any) {
+		delete(m, "allow_metered")
+		delete(m["backup"].(map[string]any), "open")
+	})
+	if v := h.backupAttr(t, old, "open"); !v.IsNull() {
+		t.Fatalf("open in an earlier state: %v", v)
+	}
+	if p := h.plan(old, openVMConfig(h, nil)); errorsOf(p.Diagnostics) != "" || !h.value(p.PlannedState).Equal(h.value(old)) {
+		t.Fatalf("an earlier state plans a change: %s", diagText(p.Diagnostics))
+	}
+	config := openVMConfig(h, map[string]tftypes.Value{"schedule": str("weekly")})
+	p := h.plan(old, config)
+	a := h.apply(old, p.PlannedState, config)
+	if d := errorsOf(a.Diagnostics); d != "" {
+		t.Fatal(d)
+	}
+	if planned, got := h.backupAttr(t, p.PlannedState, "open"), h.backupAttr(t, a.NewState, "open"); planned.IsKnown() && !planned.Equal(got) {
+		t.Fatalf("open planned %v, saved %v: OpenTofu refuses that", planned, got)
+	}
+	// The refreshed state holds the install's, and plans no change either.
+	read := h.read(old).NewState
+	if p := h.plan(read, openVMConfig(h, nil)); !h.backupAttr(t, read, "open").Equal(boolean(false)) || !h.value(p.PlannedState).Equal(h.value(read)) {
+		t.Fatalf("after a refresh: open %v, %s", h.backupAttr(t, read, "open"), diagText(p.Diagnostics))
 	}
 }

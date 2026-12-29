@@ -93,12 +93,14 @@ type SeedPort struct {
 
 // SeedInterface is a NIC a seed's VM is made with: its role, the MAC its cloud-config names it by
 // ("" for a VM of one NIC, named from the NIC it has, and on a cloud), the network it attaches to
-// ("" the primary's), and whether it is the primary.
+// ("" the primary's), whether it is the primary, and the LAN (the release's bridge role) it is a port
+// of ("" none, and from an installer made before Stowage 0.74.0).
 type SeedInterface struct {
 	Role    string `json:"role"`
 	MAC     string `json:"mac"`
 	Attach  string `json:"attach"`
 	Primary bool   `json:"primary"`
+	Bridge  string `json:"bridge"`
 }
 
 // SeedDisk is a disk image: its format, its reference by digest, what Kairos takes of a VM's

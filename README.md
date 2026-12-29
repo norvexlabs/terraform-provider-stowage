@@ -33,7 +33,7 @@ signature, runs `<short>-stow` on the target (locally, or over SSH with the host
 reads its `--json`: it decides nothing the installer does not. It is used alone in any OpenTofu
 root, or through terraform-stowage-vm's modules.
 
-**Status: beta** (0.13.0 released on GitHub, signed; 0.14.0 in progress; not in a registry yet). The
+**Status: beta** (released on GitHub, signed: [the releases](https://github.com/norvexlabs/terraform-provider-stowage/releases); not in a registry yet). The
 schema and behaviour may still change before 1.0, each change named in [CHANGELOG.md](CHANGELOG.md).
 What works: one resource type per shape — `stowage_docker_install`, `stowage_kubernetes_install`,
 `stowage_vm_install`: create, read, update (inputs, then the release: upgrade or rollback), import
@@ -146,8 +146,8 @@ Generated from the schema, the templates and the examples (`make docs`) into [do
 | [Provider](docs/index.md) | the pull account, `registry`, `registry_ca`, `public_keys`, the `kubernetes` block |
 | [`stowage_docker_install`](docs/resources/docker_install.md) | an install on a Docker host: every argument and attribute, the plan-time errors, its import ID |
 | [`stowage_kubernetes_install`](docs/resources/kubernetes_install.md) | a helm release on a cluster |
-| [`stowage_vm_install`](docs/resources/vm_install.md) | the install on a Kairos VM: its keys, `interfaces`, `platform`, SSH's sources (`ssh_allow`), its `power` |
-| [`stowage_vm_seed`](docs/resources/vm_seed.md) | a Kairos VM's first-boot material, generated once: `ctl_path`, `size`, `firewall`, `stowage_version` (the Stowage that built its OS), and `netboot` for bare metal booted from the network (`metal-ipxe`, `base_url`) |
+| [`stowage_vm_install`](docs/resources/vm_install.md) | the install on a Kairos VM: its keys, `interfaces`, `platform`, SSH's sources (`ssh_allow`), an upgrade on a metered uplink (`allow_metered`), its `power` |
+| [`stowage_vm_seed`](docs/resources/vm_seed.md) | a Kairos VM's first-boot material, generated once: `ctl_path`, `nics` (each NIC's MAC, network and LAN), `size`, `firewall`, `stowage_version` (the Stowage that built its OS), and `netboot` for bare metal booted from the network (`metal-ipxe`, `base_url`) |
 | [`stowage_vm_power`](docs/resources/vm_power.md) | a vSphere VM's power, on or off, updated in place by the provider through vCenter's API (`VSPHERE_*` variables; no installer, any release): `power`, `power_state` |
 | [`stowage_truenas_vm_stop`](docs/resources/truenas_vm_stop.md) | a TrueNAS VM stopped by the provider through TrueNAS's API when the resource is destroyed, before the VM's devices are deleted (`TRUENAS_*` variables; no installer, any release): `vm_id` |
 | [`stowage_kit`](docs/resources/kit.md) and the [ephemeral `stowage_kit`](docs/ephemeral-resources/kit.md) | a handoff kit issued by an install (`kit create --json`), kept in the provider's process and handed to `kit_wo` in the same apply: never in a file of the root, state or plan |
@@ -173,7 +173,7 @@ plain install). What runs where:
 | create | `sh <name>.sh --no-input --json` | `k8s install --json` | a `private_key_file` with a passphrase checked against the ssh agent (`ssh -G` here: refused, `ssh cannot use private_key_file`, when nothing could log in), its first boot, then `sudo -n <short>-stow install --json` |
 | read | `<short>-stow status --json` | `k8s status --json` | `<short>-stow status --json` |
 | inputs | the running release's re-run | `k8s upgrade --given` | `install` (re-run) |
-| release | `upgrade` / `rollback` | `k8s upgrade` / `k8s rollback` | `upgrade --version V`, its reboot followed / `rollback` |
+| release | `upgrade` / `rollback` | `k8s upgrade` / `k8s rollback` | `upgrade --version V` (`--metered` with `allow_metered`), its reboot followed / `rollback` |
 | secret rotated (`secret_rotations`, a number bumped) | `secrets rotate KEY`: one pass (`replace: true`) or three (`rotation: true`) | `k8s secrets rotate KEY`, three passes (`rotation: true`) | `secrets rotate KEY`, as on Docker |
 | machine made again (`backup`, `restore`, after `secrets_wo`) | `backup config … --json`, read back by `backup config --json`; `restore OBJECT --yes` once, in the create | — | as on Docker, over SSH |
 | SSH's sources (`ssh_allow`) | — | — | `ssh-allow set … --json`, then `ssh-allow confirm --json` over a new SSH connection; read back by `ssh-allow --json` |

@@ -50,6 +50,12 @@ func TestBackupConfigArgs(t *testing.T) {
 	if !slices.Equal(args, []string{"backup", "config", "--keep-local", "2", "--lock", "--json"}) {
 		t.Errorf("keep_local: %q", args)
 	}
+	off := false
+	for open, flag := range map[*bool]string{&on: "--open", &off: "--close"} {
+		if args, _ = backupConfigArgs(BackupConfig{Open: open}); !slices.Equal(args, []string{"backup", "config", flag, "--json"}) {
+			t.Errorf("open %v: %q", *open, args)
+		}
+	}
 }
 
 func TestBackupConfigOnTargets(t *testing.T) {
@@ -111,6 +117,21 @@ func TestBackupOutcome(t *testing.T) {
 	var failed *FailedError
 	if _, err := backupOutcome(nil, []byte("Error: unknown flag: --keep-local\n"), 1); !errors.As(err, &failed) || failed.Cause == nil || !strings.Contains(failed.Cause.Error(), KeepLocalMinStowage) {
 		t.Errorf("unknown flag: %v", err)
+	}
+	// So does one before --open and --close, whichever was given.
+	for _, flag := range []string{"--open", "--close"} {
+		failed = nil
+		if _, err := backupOutcome(nil, []byte("Error: unknown flag: "+flag+"\n"), 1); !errors.As(err, &failed) || failed.Cause == nil ||
+			!strings.Contains(failed.Cause.Error(), "backup.open needs a release built by Stowage 0.77.0 or later") {
+			t.Errorf("unknown flag %s: %v", flag, err)
+		}
+	}
+	// open is what the answer says; nil from an installer that does not say it.
+	if s, err := backupOutcome([]byte(settingsJSON), nil, 0); err != nil || s.Open != nil {
+		t.Errorf("an answer without open: %+v %v", s, err)
+	}
+	if s, err := backupOutcome([]byte(strings.Replace(settingsJSON, `"locked":false`, `"locked":false,"open":true`, 1)), nil, 0); err != nil || s.Open == nil || !*s.Open {
+		t.Errorf("an answer with open: %+v %v", s, err)
 	}
 	if _, err := backupOutcome(nil, []byte("boom\n"), 1); !errors.As(err, &failed) || failed.Cause != nil {
 		t.Errorf("exit 1: %v", err)

@@ -2476,3 +2476,90 @@ func TestVMLearntKeyIsNotMovedAgain(t *testing.T) {
 		t.Fatalf("%s %s %q", diagText(up.Diagnostics), vmAttr(t, h, up.NewState, "host_key_line"), f.ops())
 	}
 }
+
+// allow_metered passes --metered to the VM's upgrade and to a plan's dry run of it; left out or
+// false, neither names it. A change of it alone runs nothing on the VM.
+func TestVMAllowMetered(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		v    tftypes.Value
+		want bool
+	}{"true": {boolean(true), true}, "false": {boolean(false), false}, "left out": {tftypes.NewValue(tftypes.Bool, nil), false}} {
+		h, f := newVMHarness(t)
+		f.set("describe", reply{stdout: naming(vmDescribe, installer.CapUpgradeMetered)})
+		state := h.create(h.vmConfig("1.1.0", nil))
+		config := func(version string) tftypes.Value {
+			return h.vmConfig(version, map[string]tftypes.Value{"plan_dry_run": boolean(true), "vm": h.vmBlock(version, map[string]tftypes.Value{"allow_metered": c.v})})
+		}
+		f.reset()
+		a := h.update(state, config("1.1.0"))
+		if ops := f.ops(); errorsOf(a.Diagnostics) != "" || len(ops) != 0 {
+			t.Fatalf("%s, alone: %s, calls %q", name, errorsOf(a.Diagnostics), ops)
+		}
+		state = a.NewState
+		f.set("dry-upgrade", reply{stdout: `{"format":1,"result":"nothing","release":{"version":"1.1.0","revision":1}}`})
+		running := reply{stdout: vmStatusJSON("1.1.0", "boot-1", "")}
+		f.then("status", running, running, running) // two plans and the apply's own reading
+		f.set("status", reply{stdout: vmStatusJSON("1.2.0", "boot-2", "")})
+		f.set("events", reply{stdout: judgedJSON(3, "boot-2", "1.2.0", "healthy", "", true, "")})
+		if d := errorsOf(h.update(state, config("1.2.0")).Diagnostics); d != "" {
+			t.Fatalf("%s: %s", name, d)
+		}
+		for _, op := range []string{"dry-upgrade", "upgrade"} {
+			calls := f.callsOf(op)
+			if len(calls) == 0 {
+				t.Fatalf("%s: no %s: %q", name, op, f.ops())
+			}
+			for _, r := range calls {
+				if slices.Contains(r.argv, "--metered") != c.want {
+					t.Errorf("%s: %s %q", name, op, r.argv)
+				}
+			}
+		}
+	}
+}
+
+// An OS that does not name upgrade-metered is refused allow_metered at the plan of an upgrade, and
+// of nothing else; one that names it and refuses the flag is refused at the dry run and the apply.
+func TestVMAllowMeteredOnAnOlderOS(t *testing.T) {
+	t.Parallel()
+	const want = "allow_metered needs an OS built by Stowage 0.77.0 or later"
+	h, f := newVMHarness(t)
+	state := h.create(h.vmConfig("1.1.0", nil))
+	config := func(version string, dry bool) tftypes.Value {
+		return h.vmConfig(version, map[string]tftypes.Value{"plan_dry_run": boolean(dry), "allow_rollback": boolean(true),
+			"vm": h.vmBlock(version, map[string]tftypes.Value{"allow_metered": boolean(true)})})
+	}
+	f.reset()
+	if d := errorsOf(h.plan(state, config("1.2.0", false)).Diagnostics); !strings.Contains(d, "does not name the capability upgrade-metered: "+want) || !strings.Contains(d, "take allow_metered out for that apply") || slices.Contains(f.ops(), "upgrade") {
+		t.Fatalf("the plan: %s, calls %q", d, f.ops())
+	}
+	f.reset()
+	if p := h.plan(state, config("1.1.0", false)); diagText(p.Diagnostics) != "" || len(f.ops()) != 0 {
+		t.Fatalf("no upgrade: %s, calls %q", diagText(p.Diagnostics), f.ops())
+	}
+	f.set("status", reply{stdout: strings.Replace(vmStatusJSON("1.1.0", "boot-1", ""), `"previous":null`, `"previous":{"version":"1.0.0","revision":1}`, 1)})
+	if d := diagText(h.plan(h.read(state).NewState, config("1.0.0", false)).Diagnostics); strings.Contains(d, "allow_metered") {
+		t.Fatalf("a rollback: %s", d)
+	}
+	f.set("status", reply{stdout: vmStatusJSON("1.1.0", "boot-1", "")})
+	f.set("describe", reply{exit: 255, stderr: "ssh: connect to host 192.0.2.7 port 22: Connection refused"})
+	if p := h.plan(state, config("1.2.0", false)); errorsOf(p.Diagnostics) != "" || !strings.Contains(diagText(p.Diagnostics), "Whether the VM takes allow_metered is not checked yet") {
+		t.Fatalf("a VM not read: %s", diagText(p.Diagnostics))
+	}
+	f.set("describe", reply{stdout: naming(vmDescribe, installer.CapUpgradeMetered)})
+	f.reset()
+	old := reply{exit: 1, stderr: "Error: unknown flag: --metered\n"}
+	f.set("dry-upgrade", old)
+	f.set("upgrade", old)
+	if d := errorsOf(h.plan(state, config("1.2.0", true)).Diagnostics); !strings.Contains(d, want) {
+		t.Fatalf("the dry run: %s", d)
+	}
+	a := h.update(state, config("1.2.0", false))
+	if d := errorsOf(a.Diagnostics); !strings.Contains(d, want) || vmAttr(t, h, a.NewState, "version") != "1.1.0" {
+		t.Fatalf("the apply: %s, version %s", d, vmAttr(t, h, a.NewState, "version"))
+	}
+	if n := len(f.callsOf("upgrade")); n != 1 {
+		t.Fatalf("%d upgrades: one refused is not run again without --metered", n)
+	}
+}
