@@ -13,9 +13,8 @@ finished item is deleted, not ticked.
    init` finds `norvexlabs/stowage` without a local mirror; then README's and the install guide's
    "not in a registry yet" go. 0.1.0 is released on GitHub, signed; the registry has no
    `norvexlabs/stowage` yet.
-2. **The acceptance walks against Stowage 0.40.0's release** (the maintainer, once 0.40.0 is
-   published): `make acc-docker`, `acc-k8s` and `acc-vm` against the released Stowage (each passed
-   against its unreleased 0.40.0 tree), and `make acc-libvirt` (written, not run yet).
+2. **The acceptance walks against the current Stowage release** (0.76.1 on 2026-12-29): `make
+   acc-docker`, `acc-k8s`, `acc-vm` and `acc-libvirt`, run on the release the beta names.
 3. **The platform examples applied for real** (each needs an account or a host, outside this
    repository): Proxmox VE, VMware vSphere, AWS, Azure, Google Cloud and Scaleway (`examples/guides/
    <platform>-vm`), the Docker root on EC2 (`docker-aws`) and the Kubernetes root (`kubernetes-kind`):
