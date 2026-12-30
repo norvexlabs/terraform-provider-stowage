@@ -212,14 +212,14 @@ vm_dump() {
 	done
 }
 own=$(tf output -raw host_key_line)
-[[ $own == "$ADDR ssh-ed25519 "* ]] || fail "host_key_line is $own"
+[[ $own == "$ADDR ecdsa-sha2-nistp384 "* ]] || fail "host_key_line is $own"
 printf 'acc-vm %s\n' "${own#* }" >"$WORK/known_hosts"
 on sudo notes-stow status --json >"$WORK/status1.json" || fail "status over SSH with the VM's own key"
 jq -e '.installed.version == "1.0.0" and (.inputs | index("ACC_TOKEN") != null)' "$WORK/status1.json" >/dev/null || { cat "$WORK/status1.json"; fail "the VM does not run 1.0.0 with ACC_TOKEN recorded"; }
 [[ -z $(tf output -raw seed_boot_id 2>/dev/null || true) ]] || fail "seed_boot_id is set: the one-time key was not retired"
 # The one-time key is retired at once: ssh pinned to it alone is refused.
 seed_line=$(jq -r '.resources[] | select(.type == "stowage_vm_seed") | .instances[0].attributes.known_hosts_line' "$ROOT/terraform.tfstate")
-[[ ${seed_line#* } == "ssh-ed25519 "* ]] || fail "the seed's known_hosts_line in state is $seed_line"
+[[ ${seed_line#* } == "ecdsa-sha2-nistp384 "* ]] || fail "the seed's known_hosts_line in state is $seed_line"
 printf 'acc-vm %s\n' "${seed_line#* }" >"$WORK/known_hosts.seed"
 # seed_refused: ssh pinned to the one-time key alone is refused because the VM serves another key
 # (ssh's mismatch warning) — not for any other failure, a timeout or an unusable line, which
