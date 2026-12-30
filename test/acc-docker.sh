@@ -6,7 +6,9 @@
 # A real registry (zot), Stowage's examples/minimal shipped to it three times (1.0.0; 2.0.0, which
 # adds an input and a migration 1.0.0 reads; 3.0.0, a rollback barrier), and a Docker host reached
 # over SSH (sshd beside Docker-in-Docker, its host key pinned). The provider, built from this tree,
-# is loaded by a dev_overrides OpenTofu configuration. Walks: create → a refresh plans nothing → a
+# is loaded by a dev_overrides OpenTofu configuration. Walks: create → a refresh plans nothing → the
+# SSH key left to STOWAGE_PRIVATE_KEY_FILE for every step up to the destroy (out of the state in place, nothing run on the
+# host; refused without it) → a
 # re-run (an input changed) → secret_rotations (a first number recorded, a bump replacing
 # SESSION_SECRET, given replace: true, in one pass; a key that does not rotate refused at plan) →
 # an upgrade adding an input → a rollback (allow_rollback; refused at
@@ -228,6 +230,8 @@ config() {
 	[[ -z ${NOTE:-} ]] || note="E2E_NOTE = \"$NOTE\""
 	local rot=
 	[[ -z ${ROT:-} ]] || rot="secret_rotations = { $ROT }"
+	local key="private_key_file = \"$WORK/user_key\""
+	[[ -z ${STOWAGE_PRIVATE_KEY_FILE:-} ]] || key=
 	local backup= restore=
 	[[ -z ${BACKUP:-} ]] || backup="backup = { destination = \"dav:backups\", recipients = [\"$AGE_RECIPIENT\"] }
   backup_rclone_config_wo         = file(\"$WORK/dav.conf\")
@@ -274,7 +278,7 @@ resource "stowage_docker_install" "notes" {
   host                     = "127.0.0.1"
   port                     = $SP
   user                     = "ops"
-  private_key_file         = "$WORK/user_key"
+  $key
   known_hosts_line         = "$KNOWN"
   work_dir                 = "/home/ops"
 }
@@ -335,6 +339,20 @@ no_secrets "after the create"
 
 step "a refresh plans nothing"
 plan_nothing refresh
+
+step "the SSH key left to STOWAGE_PRIVATE_KEY_FILE: out of the state in place, nothing run on the host; read at another path the next time, as from another machine; no login without it"
+export STOWAGE_PRIVATE_KEY_FILE=$WORK/user_key
+before=$(on_target sh -c 'docker ps -q | sort; stat -c %Y /home/ops/notes/.env')
+INST=$I1 ADMIN=admin@notes.test config
+apply key-to-environment
+grep -q '1 changed' "$WORK/key-to-environment.log" || { cat "$WORK/key-to-environment.log"; fail "the key was not taken out by an update in place"; }
+state '.private_key_file == null'
+! grep -qF -- "$WORK/user_key" "$WORK/root/terraform.tfstate" || fail "the state still holds the key's path"
+[[ $(on_target sh -c 'docker ps -q | sort; stat -c %Y /home/ops/notes/.env') == "$before" ]] || fail "taking the key's path out touched the install"
+mkdir -p "$WORK/other-machine"
+cp -p "$WORK/user_key" "$WORK/other-machine/key"
+STOWAGE_PRIVATE_KEY_FILE=$WORK/other-machine/key plan_nothing key-elsewhere
+if (unset STOWAGE_PRIVATE_KEY_FILE; tf plan -detailed-exitcode -input=false) >"$WORK/key-none.log" 2>&1; then cat "$WORK/key-none.log"; fail "the host was read without a key"; fi
 
 step "a re-run: an input changed"
 INST=$I1 ADMIN=ops@notes.test config
@@ -493,6 +511,7 @@ tf destroy -auto-approve -input=false >"$WORK/destroy.log" 2>&1 || { cat "$WORK/
 # kit B's first install takes; B issues one back, which A takes by its re-run; each proves its kit
 # was taken. One apply, no verb by hand; a plan after it plans nothing; the kits nowhere on disk.
 step "handoff chain: A's kit to B's first install, B's back to A, both proven, in one apply"
+unset STOWAGE_PRIVATE_KEY_FILE # the chain names its key itself
 mkdir -p "$WORK/chain"
 cp "$REPO/examples/guides/handoff-chain/"*.tf "$WORK/chain/"
 on_target su ops -c 'mkdir -p /home/ops/a /home/ops/b'
