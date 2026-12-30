@@ -13,7 +13,7 @@ finished item is deleted, not ticked.
    init` finds `norvexlabs/stowage` without a local mirror; then README's and the install guide's
    "not in a registry yet" go. 0.1.0 is released on GitHub, signed; the registry has no
    `norvexlabs/stowage` yet.
-2. **The acceptance walks against the current Stowage release** (all PASS on 0.77.0, 2026-12-30): `make
+2. **The acceptance walks against the current Stowage release** (all PASS on 0.78.0, 2026-12-30): `make
    acc-docker`, `acc-k8s`, `acc-vm` and `acc-libvirt`, run on the release the beta names.
 3. **The platform examples applied for real** (each needs an account or a host, outside this
    repository): Proxmox VE, VMware vSphere, AWS, Azure, Google Cloud and Scaleway (`examples/guides/
