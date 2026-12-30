@@ -16,14 +16,16 @@ into a private (0700) temporary directory removed afterwards, as on Docker; noth
 argument.
 
 - **Create** (every step under `known_hosts_line`, the one-time key):
-  0. Before anything runs, a `private_key_file` that needs a passphrase is checked, as no login
+  0. Before anything runs, a `private_key_file` (the resource's, else the provider's, else
+     `STOWAGE_PRIVATE_KEY_FILE`'s) that needs a passphrase is checked, as no login
      could use it and the first boot's wait would run out its timeout. ssh's configuration for
      the host is read (`ssh -G -o 'IdentityFile="<file>"' -o IdentitiesOnly=yes -p <port> -l
      <user> -- <host>`, on this machine); when it offers nothing else (no other `IdentityFile` or
      `CertificateFile`, no `PKCS11Provider`, no `UseKeychain yes`, Apple's ssh reading the
      passphrase from the keychain; GSSAPI and host-based logins do not count, as the VM's sshd
      takes public keys alone), the create is refused with an error on
-     `private_key_file`, `ssh cannot use private_key_file`, when the agent ssh would use
+     `private_key_file`, `ssh cannot use private_key_file` (`ssh cannot use the provider's
+     private_key_file` or `ssh cannot use STOWAGE_PRIVATE_KEY_FILE` for a path given there), when the agent ssh would use
      (`IdentityAgent`, else `SSH_AUTH_SOCK`) is none, cannot be reached, or holds neither the key
      (its public half read from `<file>.pub`, else from the file) nor the certificate in
      `<file>-cert.pub`; and when no public half is found at all (an encrypted PEM key without
@@ -120,7 +122,8 @@ argument.
   `known_hosts_line` yet) is not read.
   A read ssh fails (exit 255) is an error and the install stays in state, as on Docker, with the
   same summaries (`ssh's login to the VM <host> was refused`: a fix of `user` or
-  `private_key_file` saved by `tofu apply -refresh=false`, and a key that needs a passphrase used only through an ssh agent holding it, `ssh-add <file>`; `The VM <host> serves another host
+  `private_key_file` saved by `tofu apply -refresh=false` (the provider's or
+  `STOWAGE_PRIVATE_KEY_FILE`'s, which no state holds: plan again), and a key that needs a passphrase used only through an ssh agent holding it, `ssh-add <file>`; `The VM <host> serves another host
   key`; `Cannot reach the VM <host> to read the install`) and common ways on. Another host key
   depends on the key a read accepts: while state has no `host_key_line`, state's
   `known_hosts_line` alone, the new key given there and saved by `tofu apply -refresh=false`;

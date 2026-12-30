@@ -42,6 +42,7 @@ variable "pull_password" {
 
 - `kubernetes` (Block, Optional) The cluster `stowage_kubernetes_install` (and its data source) reach, named as the helm provider's `kubernetes` block. With `host`, a kubeconfig of these values is written for each run (0600, in a private directory removed afterwards); with `config_path`, that file is used; with neither, or without this block, kubectl's default (`KUBECONFIG`, else `~/.kube/config`). A provider's configuration is read at every run and never written to state. (see [below for nested schema](#nestedblock--kubernetes))
 - `password` (String, Sensitive) The pull account's password or token, with `username`. Sent to the target on standard input only.
+- `private_key_file` (String) Path of the SSH private key, on the machine running OpenTofu, of every connection whose resource or data source gives no `private_key_file` of its own; left out, the environment variable `STOWAGE_PRIVATE_KEY_FILE`, else ssh's agent and default keys. It is read at every run and enters no state and no resource's plan, so each machine that runs OpenTofu gives its own path, a refresh's included; a plan saved to a file keeps the configuration, this path with it, but not the environment variable, which its apply reads where it runs. As the resources' `private_key_file`: a leading `~/` is the home directory of the user running OpenTofu, and a path holding a `%` or `$` is refused.
 - `public_keys` (List of String) PEM public keys (`-----BEGIN PUBLIC KEY-----`, the keys a project signs its releases with, e.g. `file("release.pub")`) every installer the provider fetches must be signed by one of: a sigstore bundle referring to the installer image's digest, as `cosign sign --key` writes it, checked with no transparency log — on this machine (the Kubernetes runs, `stowage_vm_seed`), and for a Docker target before the target pulls it (every platform's image of the index). For a project signing with its GitHub release workflow and no key (`cosign-keyless`, Stowage 0.76.0), an entry is that workflow's identity, as JSON (`jsonencode({kind = "github-workflow", …})`): its signatures are checked offline under Sigstore's root, which the provider carries. The release must then carry keys of its own (a release of a project that does not sign is refused). Left out, a first install trusts the installer's digest alone (a plan warning says so); an upgrade over an install is checked against the keys the release installed carries whatever this holds, and by the digest alone when that release carries none and this is left out. See the guide Trust.
 - `registry` (String) A mirror's prefix the install pulls from instead of the project's registry (the installer's `--registry`). First-install only: a later change is a plan-time error.
 - `registry_ca` (String) PEM of the certificate authority the mirror's certificate chains to (the installer's `--registry-ca`), sent on standard input.
@@ -86,6 +87,7 @@ Optional:
 | `registry` | optional | A mirror's prefix (the installer's `--registry`), given at the install; a trailing `/` is taken off, as the installer records it. First-install only: the resource records it (`registry`), and a plan whose provider `registry` differs, as written, is an error (left out means the release's own registry, which a plan cannot read: naming it over an install made without a mirror is a change too — leave it out). |
 | `registry_ca` | optional | PEM of the mirror's certificate authority (the installer's `--registry-ca`), sent on standard input. Refused unless it holds `-----BEGIN CERTIFICATE-----`. A Docker target's daemon must already trust the mirror to fetch the installer image itself; the provider's own reads of the installer image (`stowage_vm_seed`, Kubernetes) trust it besides the system's CAs. On macOS and Windows the platform's verifier checks the mirror's chain first, with the platform's distrust (on Windows, a P-256 root from 2027-02-23); when it fails, Go's verifier checks the chain against `registry_ca` alone, with no distrust date. `SSL_CERT_FILE` or `SSL_CERT_DIR` set turns the platform's verifier off. |
 | `registry_username`, `registry_password` | optional, the password sensitive | The mirror's own login, for the host of `registry` alone (both or neither; refused without `registry`). Every run that reads the mirror gets it in its Docker configuration of its own (the `auths` entry beside any other, removed afterwards), the password on standard input as `mirror-password` in the run's tar, never a flag or an argument: a Docker target's installer runs (install, re-run, upgrade, rollback, status, uninstall), every Kubernetes run, `stowage_vm_seed`'s run, and an installer image's fetch from that host. `image_pull_login` writes the cluster's pull Secret from it. Left out, the mirror is read with the machine's (or target's) own Docker login. `username` stays the installer registry's: it is never sent to the mirror's host. A VM reads the mirror by itself, with what its seed gave it: `stowage_vm_install`'s `registry_login_wo` gives a VM its own. |
+| `private_key_file` | optional | The path, on the machine running OpenTofu, of the SSH private key of every connection whose own `private_key_file` is left out ([below](#the-ssh-key)). |
 | `kubernetes` | block | The cluster the Kubernetes targets reach, below. |
 
 On Kubernetes, `registry` is the installer's `--image-registry`: the chart and the images come from
@@ -118,3 +120,31 @@ yet`).
 
 `token`, `cluster_ca_certificate`, the client certificate, `insecure = true`, `tls_server_name`,
 `proxy_url` and `exec` without `host` are refused (`<name> without host`).
+
+### The SSH key
+
+Every connection over SSH — `stowage_docker_install`, `stowage_vm_install`, `stowage_kit`,
+`stowage_kit_take`, `stowage_kit_check` and the two install data sources, at a create, a refresh, a
+plan's dry run or a destroy — logs in with the first of these given (an empty one counts as left
+out):
+
+1. its own `private_key_file`;
+2. the provider's `private_key_file`;
+3. the environment variable `STOWAGE_PRIVATE_KEY_FILE`;
+4. ssh's agent and default keys.
+
+A resource's own path is in state, and a refresh, which reads state alone, uses it on every machine.
+The provider's and the environment's are read at every run and enter no state and no resource's plan:
+each machine that runs OpenTofu gives its own path. A plan saved to a file (`tofu plan -out`) keeps the
+configuration and the root's variables, so its apply on another machine takes the planning machine's
+`private_key_file`: give the key by `STOWAGE_PRIVATE_KEY_FILE` there, which the applying run reads. Taking `private_key_file` out of an install or a kit is
+an update in place that runs nothing on the target. When the path in state is another machine's, save
+that update with `tofu apply -refresh=false`, as the refresh before it would still log in with it.
+An install on the machine running OpenTofu (no `host`) uses none.
+
+The path is taken as a resource's: a leading `~/` is the home directory of the user running OpenTofu,
+and one ssh would misread (a `%` or `$`, which ssh expands) is refused, naming where it was given
+(`private_key_file ssh would misread`, `STOWAGE_PRIVATE_KEY_FILE ssh would misread`). A provider's
+`private_key_file` not known yet (a file made in the same apply) never falls to the environment's: a
+refresh keeps the state as it is, a plan's dry run waits, and a run or a data source that needs it
+while it is still unknown is an error (`the provider's private_key_file is not known yet`).

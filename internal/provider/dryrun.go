@@ -104,9 +104,9 @@ func (r *installResource) vmPlanDryRun(ctx context.Context, plan, state *install
 		return
 	}
 	// The VM's dry run reads only the vm block's connection over SSH (r.vm: no provider setting
-	// but the runner's factory): the provider's registry settings are not the VM's.
-	if !configKnown {
-		notKnownYet(diags, "a value of the configuration")
+	// but the runner's factory and private_key_file): the provider's registry settings are not the VM's.
+	if !configKnown || r.keyPending(plan) {
+		notKnownYet(diags, "a value of the configuration, or the provider's private_key_file,")
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, planDryRunTimeout)
@@ -210,7 +210,7 @@ func (r *installResource) dockerPlanDryRun(ctx context.Context, plan, state *ins
 	if plan.Installer.Equal(state.Installer) && !imported(state) {
 		return
 	}
-	if !configKnown || !r.data.SettingsKnown {
+	if !configKnown || !r.data.SettingsKnown || r.keyPending(plan) {
 		notKnownYet(diags, "a value of the configuration or a setting a run reads")
 		return
 	}

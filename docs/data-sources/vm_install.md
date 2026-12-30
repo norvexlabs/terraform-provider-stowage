@@ -35,7 +35,7 @@ data "stowage_vm_install" "notes" {
 
 - `known_hosts_line` (String) The host's `known_hosts` line; required with `host`. That key alone is accepted.
 - `port` (Number) SSH port (1–65535); left out, 22.
-- `private_key_file` (String) The private key's path; left out, ssh's agent and default keys. A key that needs a passphrase logs in only through an ssh agent holding it: ssh runs asking nothing (`BatchMode=yes`). A path holding a `%` or `$`, which ssh expands in a key file's path, is refused. A leading `~/` is the home directory of the user running OpenTofu (ssh expands it).
+- `private_key_file` (String) The private key's path; left out, the provider's `private_key_file`, else `STOWAGE_PRIVATE_KEY_FILE`, else ssh's agent and default keys. A key that needs a passphrase logs in only through an ssh agent holding it: ssh runs asking nothing (`BatchMode=yes`). A path holding a `%` or `$`, which ssh expands in a key file's path, is refused. A leading `~/` is the home directory of the user running OpenTofu (ssh expands it).
 - `user` (String) SSH user; required with `host`.
 
 ### Read-Only
@@ -80,7 +80,7 @@ install (`Another project's install`) is an error.
 |---|---|---|
 | `name`, `short_name` | required | The project's name (compared with the status's) and the installer's short name, one path element each. |
 | `host` | required | The VM's address, reached by the system `ssh`. |
-| `port`, `user`, `private_key_file`, `known_hosts_line` | optional | As `stowage_vm_install`'s; `user` and `known_hosts_line` (the VM's own key) required with `host`. |
+| `port`, `user`, `private_key_file`, `known_hosts_line` | optional | As `stowage_vm_install`'s, the key's default included; `user` and `known_hosts_line` (the VM's own key) required with `host`. |
 
 | Attribute | |
 |---|---|

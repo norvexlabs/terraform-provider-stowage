@@ -79,7 +79,7 @@ Optional:
 - `install_id` (String) The install's `id`, `<work_dir>/<name>` (`stowage_docker_install`'s `id`): its kept installer `<id>/<short_name>-stow` runs. One that is not an absolute, clean path is refused at validation (`install_id is not an install's id`); a directory holding no install is an apply error (`No install there`). Required.
 - `known_hosts_line` (String) The host's `known_hosts` line (`host keytype base64`); required with `host`. That key alone is accepted (`StrictHostKeyChecking=yes`), never one learnt on first contact.
 - `port` (Number) SSH port; left out, 22.
-- `private_key_file` (String) Path of the SSH private key on the machine running OpenTofu; left out, ssh's agent and default keys. A key that needs a passphrase logs in only through an ssh agent holding it: ssh runs asking nothing (`BatchMode=yes`). A path holding a `%` or `$`, which ssh expands in a key file's path, is refused. A leading `~/` is the home directory of the user running OpenTofu (ssh expands it).
+- `private_key_file` (String) Path of the SSH private key on the machine running OpenTofu; left out, the provider's `private_key_file`, else the environment's `STOWAGE_PRIVATE_KEY_FILE`, else ssh's agent and default keys. Given here it is in state, and a refresh, which reads state alone, uses that path on every machine. A key that needs a passphrase logs in only through an ssh agent holding it: ssh runs asking nothing (`BatchMode=yes`). A path holding a `%` or `$`, which ssh expands in a key file's path, is refused. A leading `~/` is the home directory of the user running OpenTofu (ssh expands it).
 - `short_name` (String) The installer's short name (`stowage_docker_install`'s `short_name`). Required.
 - `user` (String) SSH user; required with `host`.
 
@@ -102,7 +102,7 @@ Optional:
 - `host` (String) The VM's address (`stowage_vm_install`'s `host`). Required.
 - `known_hosts_line` (String) The VM's own `known_hosts` line: `stowage_vm_install`'s `host_key_line`. That key alone is accepted. Required.
 - `port` (Number) SSH port; left out, 22.
-- `private_key_file` (String) Path of the SSH private key on the machine running OpenTofu; left out, ssh's agent and default keys. A key that needs a passphrase logs in only through an ssh agent holding it: ssh runs asking nothing (`BatchMode=yes`). A path holding a `%` or `$`, which ssh expands in a key file's path, is refused. A leading `~/` is the home directory of the user running OpenTofu (ssh expands it).
+- `private_key_file` (String) Path of the SSH private key on the machine running OpenTofu; left out, the provider's `private_key_file`, else the environment's `STOWAGE_PRIVATE_KEY_FILE`, else ssh's agent and default keys. Given here it is in state, and a refresh, which reads state alone, uses that path on every machine. A key that needs a passphrase logs in only through an ssh agent holding it: ssh runs asking nothing (`BatchMode=yes`). A path holding a `%` or `$`, which ssh expands in a key file's path, is refused. A leading `~/` is the home directory of the user running OpenTofu (ssh expands it).
 - `short_name` (String) The installer's short name: the VM runs `sudo -n <short_name>-stow`. Required.
 - `user` (String) The SSH user, in the VM's admin group (`sudo` without a password). Required.
 
@@ -111,7 +111,8 @@ Optional:
 The install that issues the kit is named by one block, holding what its install resource exports:
 `docker` (its SSH settings, `install_id` = the install's `id`, `short_name`), `kubernetes`
 (`installer`, `namespace`, `release`: the cluster is the provider's `kubernetes` block) or `vm`
-(`host`, `user`, `known_hosts_line` = `stowage_vm_install`'s `host_key_line`, `short_name`). Exactly
+(`host`, `user`, `known_hosts_line` = `stowage_vm_install`'s `host_key_line`, `short_name`). A `private_key_file`
+left out is the provider's, else `STOWAGE_PRIVATE_KEY_FILE`'s ([the SSH key](../index.md#the-ssh-key)). Exactly
 one is given, else a validation error (`One install, in one block`); an attribute the block needs
 left out is one too (`Missing docker.install_id`, …). Changing what names the install
 (`install_id`, `short_name`; `namespace`, `release`), `handoff` or `instance` replaces the resource; a

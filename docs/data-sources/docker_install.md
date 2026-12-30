@@ -40,7 +40,7 @@ output "notes_version" {
 - `host` (String) The Docker host, reached by the system `ssh`; left out, the machine running OpenTofu.
 - `known_hosts_line` (String) The host's `known_hosts` line; required with `host`. That key alone is accepted.
 - `port` (Number) SSH port (1–65535); left out, 22.
-- `private_key_file` (String) The private key's path; left out, ssh's agent and default keys. A key that needs a passphrase logs in only through an ssh agent holding it: ssh runs asking nothing (`BatchMode=yes`). A path holding a `%` or `$`, which ssh expands in a key file's path, is refused. A leading `~/` is the home directory of the user running OpenTofu (ssh expands it).
+- `private_key_file` (String) The private key's path; left out, the provider's `private_key_file`, else `STOWAGE_PRIVATE_KEY_FILE`, else ssh's agent and default keys. A key that needs a passphrase logs in only through an ssh agent holding it: ssh runs asking nothing (`BatchMode=yes`). A path holding a `%` or `$`, which ssh expands in a key file's path, is refused. A leading `~/` is the home directory of the user running OpenTofu (ssh expands it).
 - `user` (String) SSH user; required with `host`.
 - `work_dir` (String) The directory holding the install directory `<name>/`, an absolute, clean path; left out, the SSH user's home.
 
@@ -87,7 +87,7 @@ the directory (`No install`) and another project's (`Another project's install`)
 | Argument | | |
 |---|---|---|
 | `name`, `short_name` | required | The project's name (the install directory `<name>/`; compared with the status's) and the installer's short name, one path element each. |
-| `host`, `port`, `user`, `private_key_file`, `known_hosts_line`, `work_dir` | optional | As `stowage_docker_install`'s (left out, `host` is this machine and `work_dir` the home; `work_dir` an absolute, clean path). |
+| `host`, `port`, `user`, `private_key_file`, `known_hosts_line`, `work_dir` | optional | As `stowage_docker_install`'s, the key's default included (left out, `host` is this machine and `work_dir` the home; `work_dir` an absolute, clean path). |
 
 | Attribute | |
 |---|---|

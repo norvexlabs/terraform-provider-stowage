@@ -20,7 +20,8 @@ description: |-
 The install that issues the kit is named by one block, holding what its install resource exports:
 `docker` (its SSH settings, `install_id` = the install's `id`, `short_name`), `kubernetes`
 (`installer`, `namespace`, `release`: the cluster is the provider's `kubernetes` block) or `vm`
-(`host`, `user`, `known_hosts_line` = `stowage_vm_install`'s `host_key_line`, `short_name`). Exactly
+(`host`, `user`, `known_hosts_line` = `stowage_vm_install`'s `host_key_line`, `short_name`). A `private_key_file`
+left out is the provider's, else `STOWAGE_PRIVATE_KEY_FILE`'s ([the SSH key](../index.md#the-ssh-key)). Exactly
 one is given, else a validation error (`One install, in one block`); an attribute the block needs
 left out is one too (`Missing docker.install_id`, …). Changing what names the install
 (`install_id`, `short_name`; `namespace`, `release`), `handoff` or `instance` replaces the resource; a

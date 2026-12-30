@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/norvexlabs/terraform-provider-stowage/internal/installer"
+	"github.com/norvexlabs/terraform-provider-stowage/internal/target"
 )
 
 // installDataSource reads an install's `status --json --values` without managing it, one type per
@@ -111,7 +112,7 @@ func (d *installDataSource) Schema(_ context.Context, _ datasource.SchemaRequest
 	default:
 		attrs["port"] = schema.Int64Attribute{Optional: true, MarkdownDescription: "SSH port (1–65535); left out, 22.", Validators: portValidators}
 		attrs["user"] = opt("SSH user; required with `host`.")
-		attrs["private_key_file"] = opt("The private key's path; left out, ssh's agent and default keys. A key that needs a passphrase logs in only through an ssh agent holding it: ssh runs asking nothing (`BatchMode=yes`). A path holding a `%` or `$`, which ssh expands in a key file's path, is refused. A leading `~/` is the home directory of the user running OpenTofu (ssh expands it).")
+		attrs["private_key_file"] = opt("The private key's path; left out, the provider's `private_key_file`, else `STOWAGE_PRIVATE_KEY_FILE`, else ssh's agent and default keys. A key that needs a passphrase logs in only through an ssh agent holding it: ssh runs asking nothing (`BatchMode=yes`). A path holding a `%` or `$`, which ssh expands in a key file's path, is refused. A leading `~/` is the home directory of the user running OpenTofu (ssh expands it).")
 		attrs["known_hosts_line"] = opt("The host's `known_hosts` line; required with `host`. That key alone is accepted.")
 		attrs["name"] = req("The project's name: the install directory `<name>/` on Docker; compared with the VM's.")
 		attrs["short_name"] = req("The installer's short name (`<short_name>-stow`).")
@@ -224,6 +225,16 @@ func names(m *installDataModel, diags *diag.Diagnostics) (string, string, bool) 
 	return name, short, true
 }
 
+// connect reaches m's target, over SSH when it names a host.
+func (d *installDataSource) connect(m *installDataModel) (target.Runner, error) {
+	key, _, err := d.data.keyFile(m.Host, m.PrivateKeyFile)
+	if err != nil {
+		return nil, err
+	}
+	return d.data.NewRunner(Connection{Host: m.Host.ValueString(), Port: int(m.Port.ValueInt64()), User: m.User.ValueString(),
+		KeyFile: key, KnownHostsLine: m.KnownHostsLine.ValueString()})
+}
+
 func (d *installDataSource) readDocker(ctx context.Context, m *installDataModel, diags *diag.Diagnostics) *installer.Status {
 	name, short, ok := names(m, diags)
 	if !ok {
@@ -235,8 +246,7 @@ func (d *installDataSource) readDocker(ctx context.Context, m *installDataModel,
 	if validateSSH(path.Empty(), m.Host, m.User, m.KnownHostsLine, m.PrivateKeyFile, m.Port, true, diags); diags.HasError() {
 		return nil
 	}
-	run, err := d.data.NewRunner(Connection{Host: m.Host.ValueString(), Port: int(m.Port.ValueInt64()), User: m.User.ValueString(),
-		KeyFile: m.PrivateKeyFile.ValueString(), KnownHostsLine: m.KnownHostsLine.ValueString()})
+	run, err := d.connect(m)
 	if err != nil {
 		diags.AddError("Cannot reach the Docker target", err.Error())
 		return nil
@@ -267,8 +277,7 @@ func (d *installDataSource) readVM(ctx context.Context, m *installDataModel, dia
 	if validateSSH(path.Empty(), m.Host, m.User, m.KnownHostsLine, m.PrivateKeyFile, m.Port, false, diags); diags.HasError() {
 		return nil
 	}
-	run, err := d.data.NewRunner(Connection{Host: m.Host.ValueString(), Port: int(m.Port.ValueInt64()), User: m.User.ValueString(),
-		KeyFile: m.PrivateKeyFile.ValueString(), KnownHostsLine: m.KnownHostsLine.ValueString()})
+	run, err := d.connect(m)
 	if err != nil {
 		diags.AddError("Cannot reach the VM", err.Error())
 		return nil

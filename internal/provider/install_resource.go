@@ -578,11 +578,15 @@ func (r *installResource) docker(m *installModel, short string) (installer.Docke
 		return installer.Docker{}, errors.New("the install's project is not known: give installer")
 	}
 	d := m.Docker
+	key, _, err := r.data.keyFile(d.Host, d.PrivateKeyFile)
+	if err != nil {
+		return installer.Docker{}, err
+	}
 	run, err := r.data.NewRunner(Connection{
 		Host:           d.Host.ValueString(),
 		Port:           int(d.Port.ValueInt64()),
 		User:           d.User.ValueString(),
-		KeyFile:        d.PrivateKeyFile.ValueString(),
+		KeyFile:        key,
 		KnownHostsLine: d.KnownHostsLine.ValueString(),
 	})
 	if err != nil {
@@ -615,7 +619,7 @@ func addInstallerError(diags *diag.Diagnostics, summary string, err error) {
 }
 
 // passphraseWay is the way on for a refused login that a key needing a passphrase may explain.
-const passphraseWay = "ssh runs without asking anything (BatchMode): a private_key_file that needs a passphrase logs in only through an ssh agent " +
+const passphraseWay = "ssh runs without asking anything (BatchMode): a private_key_file (the resource's, else the provider's, else " + PrivateKeyFileVar + "'s) that needs a passphrase logs in only through an ssh agent " +
 	"holding the key (ssh-add <file> in the environment OpenTofu runs in, or ssh_config's IdentityAgent for the host)."
 
 func (r *installResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -1024,6 +1028,9 @@ func (r *installResource) Read(ctx context.Context, req resource.ReadRequest, re
 	if known(m.Docker.Host) && m.Docker.KnownHostsLine.IsNull() {
 		return // an imported state: the configuration gives the connection, at the first apply
 	}
+	if r.keyPending(&m) {
+		return // the provider's key file is not known in this plan: state stands until the apply reaches the host
+	}
 	timeout, diags := m.Timeouts.Read(ctx, readTimeout)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
@@ -1092,7 +1099,7 @@ func unreachable(diags *diag.Diagnostics, kind, host, keyWay string, err error) 
 	case sshLoginRefused.MatchString(msg):
 		summary = fmt.Sprintf("ssh's login to the %s %s was refused", kind, host)
 		way = "ssh's message names the host that refused it (a jump host's own, through an ssh configuration) and a key file it could not load (`Load key …`). " +
-			"A read logs in with the connection state holds: a fix outside the configuration (the ssh agent's keys, ssh_config's IdentityFile entries, " +
+			"A read logs in with the connection state holds (one that holds no private_key_file: the provider's, else " + PrivateKeyFileVar + "'s, whose fix needs a plan again alone): a fix outside the configuration (the ssh agent's keys, ssh_config's IdentityFile entries, " +
 			"the keys the host accepts or its MaxAuthTries) needs a plan again alone; " +
 			"a fix of user or private_key_file is saved by `tofu apply -refresh=false`, which saves a change of the connection alone without running anything on the target, " +
 			"then a plan reads the install again. " + passphraseWay

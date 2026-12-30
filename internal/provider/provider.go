@@ -102,6 +102,8 @@ type Data struct {
 	// Kits are the kits stowage_kit issued in this process, which the ephemeral stowage_kit
 	// hands on. Nil in a Data no provider made.
 	Kits *kitStash
+	// SSHKey is the key file of the connections whose resource names none (keyFile).
+	SSHKey sshKey
 }
 
 // publicKeysName names the provider's keys in an error.
@@ -202,6 +204,7 @@ type providerModel struct {
 	RegistryUsername types.String  `tfsdk:"registry_username"`
 	RegistryPassword types.String  `tfsdk:"registry_password"`
 	PublicKeys       types.List    `tfsdk:"public_keys"`
+	PrivateKeyFile   types.String  `tfsdk:"private_key_file"`
 	Kubernetes       *k8sConnModel `tfsdk:"kubernetes"`
 }
 
@@ -285,6 +288,11 @@ func (p *stowageProvider) Schema(_ context.Context, _ provider.SchemaRequest, re
 				Sensitive:           true,
 				MarkdownDescription: "The mirror's password or token, with `registry_username`. Sent on standard input only.",
 			},
+			"private_key_file": schema.StringAttribute{
+				Optional: true,
+				MarkdownDescription: "Path of the SSH private key, on the machine running OpenTofu, of every connection whose resource or data source gives no `private_key_file` of its own; left out, the environment variable `STOWAGE_PRIVATE_KEY_FILE`, else ssh's agent and default keys. " +
+					"It is read at every run and enters no state and no resource's plan, so each machine that runs OpenTofu gives its own path, a refresh's included; a plan saved to a file keeps the configuration, this path with it, but not the environment variable, which its apply reads where it runs. As the resources' `private_key_file`: a leading `~/` is the home directory of the user running OpenTofu, and a path holding a `%` or `$` is refused.",
+			},
 			"public_keys": schema.ListAttribute{
 				Optional:    true,
 				ElementType: types.StringType,
@@ -327,6 +335,10 @@ func (p *stowageProvider) Configure(ctx context.Context, req provider.ConfigureR
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	key := defaultSSHKey(m.PrivateKeyFile, os.Getenv, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	if m.Kubernetes != nil {
 		validateK8sConn(m.Kubernetes, &resp.Diagnostics)
 		if resp.Diagnostics.HasError() {
@@ -354,6 +366,7 @@ func (p *stowageProvider) Configure(ctx context.Context, req provider.ConfigureR
 		PublicKeys:      keys,
 		PublicKeysKnown: wholyKnown(m.PublicKeys),
 		Kits:            &p.kits,
+		SSHKey:          key,
 		VSphere:         p.hv.VSphere,
 		TrueNAS:         p.hv.TrueNAS,
 	}

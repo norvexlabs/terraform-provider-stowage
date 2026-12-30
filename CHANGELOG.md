@@ -3,6 +3,18 @@
 The provider's releases. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [SemVer](https://semver.org/).
 
+## [0.24.0]
+
+### Added
+
+- `private_key_file` on the provider, and the environment variable `STOWAGE_PRIVATE_KEY_FILE`: the
+  SSH key of every Docker, VM, kit and data source connection that gives no `private_key_file` of its
+  own. Neither enters state or a resource's plan, so a refresh or a destroy needs no path of the
+  machine that applied last; a plan saved to a file and applied on another machine keeps the
+  provider's `private_key_file`, and reads the variable where it is applied. Taking `private_key_file` out of an install or a kit is an update in place that
+  runs nothing on the target; when state holds another machine's path, save it with
+  `tofu apply -refresh=false`.
+
 ## [0.23.0] - 2026-12-30
 
 ### Added

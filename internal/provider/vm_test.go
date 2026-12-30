@@ -559,6 +559,9 @@ func TestVMCreateRefused(t *testing.T) {
 			setup: func(f *vmFake) {
 				f.keyErr = &target.KeyError{KeyFile: "/k/id", Reason: "there is no ssh agent: SSH_AUTH_SOCK is not set", Fix: "ssh-add /k/id"}
 			},
+			cfg: func(h *harness) tftypes.Value {
+				return h.vmConfig("1.1.0", map[string]tftypes.Value{"vm": h.vmBlock("1.1.0", map[string]tftypes.Value{"private_key_file": str("/k/id")})})
+			},
 			want: "ssh-add /k/id", ran: "describe", at: tftypes.NewAttributePath().WithAttributeName("private_key_file"), // stowage_vm_install's own
 		},
 		"a refused login": {

@@ -86,7 +86,8 @@ another name reaches the installer unchanged. Over ssh no environment is carried
   failures` past its MaxAuthTries or `…:14: No supported authentication methods available`, `from
   <host>: 2: …` before OpenSSH 7.3) — `ssh's login to the Docker host <host> was
   refused` (a fix outside the configuration — the agent's keys, ssh_config's IdentityFile
-  entries, the keys the host accepts or its MaxAuthTries: plan again; a fix of `user` or `private_key_file`: `tofu apply -refresh=false`, which
+  entries, the keys the host accepts or its MaxAuthTries — or of the provider's `private_key_file`
+  or `STOWAGE_PRIVATE_KEY_FILE`, which no state holds: plan again; a fix of `user` or `private_key_file`: `tofu apply -refresh=false`, which
   saves a change of the connection alone without running anything on the target, then plan; a key that needs a passphrase logs in only through an ssh agent holding it, `ssh-add <file>`, as ssh runs asking nothing — an apply's refused login says so too); `Host key verification failed` or a changed identification — `The Docker host <host>
   serves another host key` (the new key, checked on its console, in `known_hosts_line`, then
   `tofu apply -refresh=false` the same way); anything else, a program's own `Permission denied

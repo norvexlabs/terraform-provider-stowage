@@ -239,9 +239,13 @@ func (r *installResource) vmWithin(m *installModel, connect int) (installer.VM, 
 		return installer.VM{}, errors.New("the provider is not configured")
 	}
 	v := m.VM
+	key, _, err := r.data.keyFile(v.Host, v.PrivateKeyFile)
+	if err != nil {
+		return installer.VM{}, err
+	}
 	c := Connection{
 		Host: v.Host.ValueString(), Port: int(v.Port.ValueInt64()), User: v.User.ValueString(),
-		KeyFile: v.PrivateKeyFile.ValueString(), KnownHostsLine: v.KnownHostsLine.ValueString(),
+		KeyFile: key, KnownHostsLine: v.KnownHostsLine.ValueString(),
 		ConnectTimeout: connect,
 	}
 	if known(v.HostKeyLine) {
@@ -496,7 +500,12 @@ func (r *installResource) createVM(ctx context.Context, req resource.CreateReque
 	// which would run out its whole timeout: known now, refused before it.
 	if kc, ok := v.Runner.(keyChecker); ok {
 		if err := kc.CheckKey(ctx); err != nil {
-			resp.Diagnostics.AddAttributeError(path.Root("vm").AtName("private_key_file"), "ssh cannot use private_key_file", err.Error()+".\n\nNothing ran on the VM: apply again once the key is usable.")
+			detail := err.Error() + ".\n\nNothing ran on the VM: apply again once the key is usable."
+			if _, from, _ := r.data.keyFile(m.VM.Host, m.VM.PrivateKeyFile); from == keyOfResource {
+				resp.Diagnostics.AddAttributeError(path.Root("vm").AtName("private_key_file"), "ssh cannot use private_key_file", detail)
+			} else {
+				resp.Diagnostics.AddError("ssh cannot use "+from, detail)
+			}
 			return
 		}
 	}
@@ -1400,6 +1409,9 @@ func (r *installResource) readVM(ctx context.Context, m *installModel, resp *res
 	}
 	if m.VM.KnownHostsLine.IsNull() && !known(m.VM.HostKeyLine) {
 		return // an imported state: the configuration gives the connection, at the first apply
+	}
+	if r.keyPending(m) {
+		return // the provider's key file is not known in this plan: state stands until the apply reaches the VM
 	}
 	timeout, diags := m.Timeouts.Read(ctx, readTimeout)
 	resp.Diagnostics.Append(diags...)

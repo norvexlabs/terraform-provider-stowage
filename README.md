@@ -181,7 +181,9 @@ plain install). What runs where:
 | delete | `uninstall [--data]` | `k8s uninstall [--data]` | forgets it (the VM is its own resource's) |
 
 Secrets (`secret_inputs_wo`, `given_wo`, `secrets_wo`, `registry_login_wo`, `kit_code_wo`, `backup_rclone_config_wo`, `restore_identity_wo`) are write-only: on standard input, never on
-a command line or in state. Every SSH connection accepts the pinned key alone. Each target in
+a command line or in state. Every SSH connection accepts the pinned key alone, and logs in with the
+resource's `private_key_file`, else the provider's, else `STOWAGE_PRIVATE_KEY_FILE`'s, the last two
+never in state ([the SSH key](docs/index.md#the-ssh-key)). Each target in
 full: [Docker](docs/guides/docker-target.md), [Kubernetes](docs/guides/kubernetes-target.md),
 [VM](docs/guides/vm-target.md); a VM per platform: [guide](docs/guides/platforms.md); a lost machine made again in one
 apply: [Docker](docs/guides/docker-target.md#a-machine-made-again), [VM](docs/guides/vm-target.md#a-machine-made-again).
